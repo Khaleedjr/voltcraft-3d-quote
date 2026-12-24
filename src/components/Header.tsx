@@ -1,127 +1,97 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Link, useLocation } from 'react-router-dom'
-import { motion, AnimatePresence } from 'framer-motion'
 import { Menu, X, Sun, Moon } from 'lucide-react'
 import { useTheme } from '../contexts/ThemeContext'
 
+const NAV_LINKS = [
+  { path: '/#products', label: 'Products' },
+  { path: '/materials', label: 'Materials' },
+  { path: '/about', label: 'About' },
+  { path: '/contact', label: 'Contact' }
+]
+
+const iconButton = 'w-12 h-12 flex items-center justify-center rounded-full text-ink hover:bg-ink/10 transition-colors'
+
+/** Takes the colour of the sheet below it. A page that starts on white has .white-top on its first section. */
 const Header = () => {
   const [isMenuOpen, setIsMenuOpen] = useState(false)
   const { theme, toggleTheme } = useTheme()
-  const location = useLocation()
+  const { pathname, key } = useLocation()
 
-  const navLinks = [
-    { path: '/', label: 'Home' },
-    { path: '/quote', label: 'Services' },
-    { path: '/materials', label: 'Materials' },
-    { path: '/contact', label: 'Contact' },
-  ]
+  useEffect(() => setIsMenuOpen(false), [key])
 
-  const isActive = (path: string) => location.pathname === path
+  // The menu covers the screen, so the page behind it should not scroll.
+  useEffect(() => {
+    if (!isMenuOpen) return
+    const close = (event: KeyboardEvent) => event.key === 'Escape' && setIsMenuOpen(false)
+    document.body.style.overflow = 'hidden'
+    window.addEventListener('keydown', close)
+    return () => {
+      document.body.style.overflow = ''
+      window.removeEventListener('keydown', close)
+    }
+  }, [isMenuOpen])
+
+  const isActive = (path: string) => (path === '/#products' ? pathname.startsWith('/products') : pathname === path)
 
   return (
-    <header className="w-full relative z-50 pt-2 lg:pt-6 pb-2 px-4 lg:px-8 bg-transparent">
-      <div className="max-w-[1500px] mx-auto flex justify-between items-stretch gap-4 md:gap-8 h-20">
-        
-        {/* Left Nav Box - Enclosed in Brutalist Border */}
-        <div className="flex-1 flex justify-between items-center brutal-border border bg-white dark:bg-[#141414] px-6 lg:px-8 relative">
-          <Link to="/" className="flex items-center gap-3">
-            <img 
-              src={theme === 'light' ? '/media/logo-light.png' : '/media/logo-dark.png'}
-              alt="Voltcraft Logo" 
-              className="h-10 md:h-12 w-auto object-contain"
-              // Fallback text if the image fails to load
-              onError={(e) => { 
-                e.currentTarget.style.display = 'none'; 
-                e.currentTarget.nextElementSibling?.classList.remove('hidden'); 
-              }} 
-            />
-            <div className="hidden font-bold text-xl text-gray-900 dark:text-white items-center gap-2">
-              <span className="w-4 h-4 bg-voltcraft-primary inline-block rounded-sm"></span>
-              Voltcraft
-            </div>
-          </Link>
-
-          {/* Desktop Links */}
-          <nav className="hidden md:flex items-center gap-8 lg:gap-12">
-            {navLinks.map((link) => (
-              <Link
-                key={link.path}
-                to={link.path}
-                className={`text-[15px] transition-colors ${
-                  isActive(link.path)
-                    ? 'text-voltcraft-primary font-medium'
-                    : 'text-gray-600 hover:text-gray-900 dark:text-gray-300 dark:hover:text-white'
-                }`}
-              >
-                {link.label}
-              </Link>
-            ))}
-          </nav>
-
-          {/* Mobile Toggles */}
-          <div className="md:hidden flex items-center gap-4">
-            <button
-              onClick={toggleTheme}
-              className="text-gray-600 dark:text-gray-300 transition-colors"
+    <header className="site-head pop relative z-50 -mb-px">
+      <div className="wrap relative z-10 h-[68px] lg:h-20 flex lg:grid lg:grid-cols-[1fr_auto_1fr] items-center justify-between gap-6">
+        <nav className="hidden lg:flex items-center gap-8 xl:gap-10" aria-label="Main">
+          {NAV_LINKS.map(({ path, label }) => (
+            <Link
+              key={path}
+              to={path}
+              aria-current={isActive(path) ? 'page' : undefined}
+              className={`py-2 font-display text-[1.375rem] leading-none font-extrabold uppercase underline-offset-[7px] decoration-[3px] hover:underline ${isActive(path) ? 'underline' : ''}`}
             >
-              {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
-            </button>
-            <button
-              onClick={() => setIsMenuOpen(!isMenuOpen)}
-              className="text-gray-600 dark:text-gray-300 transition-colors"
-            >
-              {isMenuOpen ? <X className="w-6 h-6" /> : <Menu className="w-6 h-6" />}
-            </button>
-          </div>
-        </div>
+              {label}
+            </Link>
+          ))}
+        </nav>
 
-        {/* Right Action Box - Desktop Only */}
-        <div className="hidden md:flex items-center brutal-border border bg-white dark:bg-[#141414] group hover:border-voltcraft-primary transition-colors">
-          <button
-            onClick={toggleTheme}
-            className="px-6 h-full flex items-center justify-center brutal-border border-r text-gray-600 dark:text-gray-300 hover:text-gray-900 dark:hover:text-white transition-colors"
-            aria-label="Toggle theme"
-          >
+        <Link to="/" aria-label="Voltcraft home" className="shrink-0">
+          <span className="logo h-12 lg:h-[60px]" />
+        </Link>
+
+        <div className="flex items-center justify-end gap-1 lg:gap-3 -mr-3 lg:mr-0">
+          <button type="button" onClick={toggleTheme} aria-label="Toggle theme" className={iconButton}>
             {theme === 'light' ? <Moon className="w-5 h-5" /> : <Sun className="w-5 h-5" />}
           </button>
-          <Link
-            to="/quote"
-            className="px-8 h-full flex items-center justify-center text-gray-900 dark:text-white font-medium hover:text-voltcraft-primary transition-colors whitespace-nowrap"
-          >
+          <Link to="/quote" className="hidden lg:inline-flex btn btn-main !min-h-[48px] !px-6">
             Get Instant Quote
           </Link>
+          <button
+            type="button"
+            onClick={() => setIsMenuOpen(!isMenuOpen)}
+            aria-label={isMenuOpen ? 'Close menu' : 'Open menu'}
+            aria-expanded={isMenuOpen}
+            className={`lg:hidden ${iconButton}`}
+          >
+            {isMenuOpen ? <X className="w-7 h-7" /> : <Menu className="w-7 h-7" />}
+          </button>
         </div>
       </div>
 
-      {/* Mobile Nav Overlay */}
-      <AnimatePresence>
-        {isMenuOpen && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="md:hidden absolute top-24 left-4 right-4 z-40 brutal-border border bg-white dark:bg-[#141414] p-6 flex flex-col gap-4 shadow-xl"
-          >
-            {navLinks.map((link) => (
+      {isMenuOpen && (
+        <div className="lg:hidden fixed inset-0 bg-ground px-4 sm:px-6 pt-[84px] pb-[max(1.25rem,env(safe-area-inset-bottom))] flex flex-col justify-between gap-6 overflow-y-auto">
+          <nav className="flex flex-col enter" aria-label="Main">
+            {[{ path: '/', label: 'Home' }, ...NAV_LINKS].map(({ path, label }) => (
               <Link
-                key={link.path}
-                to={link.path}
-                onClick={() => setIsMenuOpen(false)}
-                className="text-lg font-medium text-gray-900 dark:text-white py-2 brutal-border border-b border-opacity-50"
+                key={path}
+                to={path}
+                aria-current={isActive(path) ? 'page' : undefined}
+                className={`py-1 font-display font-black uppercase leading-[0.95] text-[clamp(3.25rem,min(18vw,11svh),6rem)] ${isActive(path) ? 'text-title' : 'text-ink'}`}
               >
-                {link.label}
+                {label}
               </Link>
             ))}
-            <Link
-              to="/quote"
-              onClick={() => setIsMenuOpen(false)}
-              className="mt-4 px-6 py-4 bg-voltcraft-primary text-white text-center font-bold"
-            >
-              Get Instant Quote
-            </Link>
-          </motion.div>
-        )}
-      </AnimatePresence>
+          </nav>
+          <Link to="/quote" className="btn btn-main w-full min-h-[60px]">
+            Get Instant Quote
+          </Link>
+        </div>
+      )}
     </header>
   )
 }

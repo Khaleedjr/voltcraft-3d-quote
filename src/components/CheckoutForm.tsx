@@ -1,10 +1,11 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { CustomerInfo, FileAnalysis, Material, PrintSettings, QuoteResult } from '../types'
 import { formatPrice, formatPrintTime } from '../utils/quoteCalculator'
-import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, isAbortTimeoutError, parseApiResponse } from '../utils/api'
+import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, getUploadTimeout, isAbortTimeoutError, parseApiResponse } from '../utils/api'
 import { FREE_DELIVERY_THRESHOLD_NGN, PICKUP_ZONE_ID, SHIPPING_ZONES, getShippingZoneById } from '../data/shippingRates'
-import { CheckCircle, CreditCard, Loader2, MapPin, Store, Truck, Wallet } from 'lucide-react'
+import { summarizeChoice } from '../data/materials'
+import { CheckCircle, CreditCard, Loader2, Store, Truck, Wallet } from 'lucide-react'
 
 interface CheckoutFormProps {
   fileName: string
@@ -14,6 +15,15 @@ interface CheckoutFormProps {
   settings: PrintSettings
   quote: QuoteResult
   onQuantityChange?: (quantity: number) => void
+  /** What `fileName` is called on screen. */
+  itemLabel?: string
+  /** A picture and details of the item, shown above the prices. */
+  itemSummary?: ReactNode
+  /** The page Paystack sends the customer back to. */
+  returnPath?: string
+  paystackOnly?: boolean
+  /** Added to our own copy of the order email. */
+  workshopNote?: string
 }
 
 interface SolanaInvoice {
@@ -41,7 +51,24 @@ const INITIAL_FORM_DATA: CustomerInfo = {
   notes: ''
 }
 
-const CheckoutForm = ({ fileName, uploadedFiles = [], analysis, material, settings, quote, onQuantityChange }: CheckoutFormProps) => {
+// Matches the attachment limit in server/index.js
+const LARGE_UPLOAD_BYTES = 14 * 1024 * 1024
+
+const CheckoutForm = ({
+  fileName,
+  uploadedFiles = [],
+  analysis,
+  material,
+  settings,
+  quote,
+  onQuantityChange,
+  itemLabel = 'File',
+  itemSummary,
+  returnPath = '/quote',
+  paystackOnly = false,
+  workshopNote = ''
+}: CheckoutFormProps) => {
+  const uploadSize = uploadedFiles.reduce((sum, file) => sum + file.size, 0)
   const [formData, setFormData] = useState<CustomerInfo>(INITIAL_FORM_DATA)
   const [shippingZoneId, setShippingZoneId] = useState<string>(SHIPPING_ZONES[0]?.id || '')
   const [deliveryMethod, setDeliveryMethod] = useState<'delivery' | 'pickup'>('delivery')
@@ -174,6 +201,7 @@ const CheckoutForm = ({ fileName, uploadedFiles = [], analysis, material, settin
     payload.append('notes', formData.notes || '')
     payload.append('shippingZone', effectiveZoneId)
     payload.append('fileName', fileName)
+    payload.append('workshopNote', workshopNote)
     payload.append('materialName', material.shortName)
     payload.append('color', settings.color)
     payload.append('analysis', JSON.stringify(analysis))
@@ -195,12 +223,12 @@ const CheckoutForm = ({ fileName, uploadedFiles = [], analysis, material, settin
       setSubmitError(null)
 
       const payload = createOrderPayload()
-      payload.append('callbackUrl', `${window.location.origin}/quote?payment=paystack`)
+      payload.append('callbackUrl', `${window.location.origin}${returnPath}?payment=paystack`)
 
       const response = await fetchWithTimeout(buildApiUrl('/api/payments/paystack/initialize'), {
         method: 'POST',
         body: payload
-      }, 30000)
+      }, getUploadTimeout(uploadedFiles))
 
       const { data, rawText } = await parseApiResponse(response)
 
@@ -248,7 +276,7 @@ const CheckoutForm = ({ fileName, uploadedFiles = [], analysis, material, settin
       const response = await fetchWithTimeout(buildApiUrl('/api/payments/solana/create'), {
         method: 'POST',
         body: payload
-      }, 30000)
+      }, getUploadTimeout(uploadedFiles))
 
       const { data, rawText } = await parseApiResponse(response)
 
@@ -349,310 +377,288 @@ const CheckoutForm = ({ fileName, uploadedFiles = [], analysis, material, settin
         animate={{ opacity: 1, scale: 1 }}
         className="text-center py-12"
       >
-        <div className="w-20 h-20 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-6">
-          <CheckCircle className="w-12 h-12 text-green-500" />
+        <div className="w-20 h-20 rounded-full bg-earth/20 flex items-center justify-center mx-auto mb-6">
+          <CheckCircle className="w-12 h-12 text-earth" />
         </div>
-        <h3 className="text-2xl font-bold text-gray-900 dark:text-white mb-3">Payment Received!</h3>
-        <p className="text-gray-600 dark:text-voltcraft-gray-400 max-w-md mx-auto mb-6">
+        <h3 className="display-2 mb-3">Payment Received!</h3>
+        <p className="text-muted max-w-md mx-auto mb-6">
           Your order has been placed successfully. We have received your payment and shipping details.
           A confirmation email has been sent to you.
         </p>
-        <div className="inline-block rounded-lg bg-white dark:bg-voltcraft-dark border border-gray-200 dark:border-voltcraft-gray-800 p-4 text-left">
-          <p className="text-sm text-gray-500 dark:text-voltcraft-gray-500">Order Reference</p>
-          <p className="text-lg font-semibold text-voltcraft-primary">{paymentSuccess.referenceNumber}</p>
-          <p className="text-sm text-gray-500 dark:text-voltcraft-gray-500 mt-2">Payment Method</p>
-          <p className="text-sm font-medium text-gray-900 dark:text-white">{paymentSuccess.paymentMethod}</p>
+        <div className="inline-block rounded-lg bg-sheet p-5 text-left">
+          <p className="text-sm text-faint">Order Reference</p>
+          <p className="text-lg font-semibold text-live">{paymentSuccess.referenceNumber}</p>
+          <p className="text-sm text-faint mt-2">Payment Method</p>
+          <p className="text-sm font-medium text-ink">{paymentSuccess.paymentMethod}</p>
         </div>
       </motion.div>
     )
   }
 
   return (
-    <motion.div
-      initial={{ opacity: 0, y: 16 }}
-      animate={{ opacity: 1, y: 0 }}
-      className="space-y-6"
-    >
-      <div className="flex items-center justify-between">
-        <h3 className="text-xl font-bold text-gray-900 dark:text-white">Checkout & Shipping</h3>
-        <div className="text-right">
-          <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">Total to Pay</p>
-          <p className="text-xl font-bold text-voltcraft-primary">{formatPrice(totalWithShipping)}</p>
+    <div className="lg:grid lg:grid-cols-[minmax(0,1fr)_420px] xl:grid-cols-[minmax(0,1fr)_480px] gap-x-12 xl:gap-x-20 items-start">
+      <aside className="panel -mx-4 sm:-mx-6 lg:mx-0 lg:order-last lg:sticky lg:top-8">
+        {itemSummary}
+        <div className={`px-4 sm:px-6 lg:px-7 pb-7 ${itemSummary ? '' : 'pt-7'}`}>
+          <dl className="space-y-3">
+            <div className={itemSummary ? 'sr-only' : ''}>
+              <dt className="text-sm text-muted">{itemLabel}</dt>
+              <dd className="font-display text-3xl leading-tight font-extrabold break-words">{fileName}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Material</dt>
+              <dd className="font-semibold text-right">{summarizeChoice(material.shortName)} ({summarizeChoice(settings.color)})</dd>
+            </div>
+            <div className="flex items-center justify-between gap-4">
+              <dt className="text-muted">Quantity</dt>
+              <dd>
+                {onQuantityChange ? (
+                <div className="inline-flex items-center rounded-full bg-ground overflow-hidden">
+                  <button
+                    type="button"
+                    aria-label="Decrease quantity"
+                    onClick={() => onQuantityChange(Math.max(1, settings.quantity - 1))}
+                    disabled={settings.quantity <= 1}
+                    className="w-11 h-11 flex items-center justify-center text-lg font-bold leading-none text-ink hover:bg-raised disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    −
+                  </button>
+                  <input
+                    type="number"
+                    min={1}
+                    max={100}
+                    value={settings.quantity}
+                    onChange={(e) => {
+                      const n = Math.round(Number(e.target.value))
+                      onQuantityChange(Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 1)
+                    }}
+                    className="w-10 h-11 text-base text-center bg-transparent text-ink font-medium focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Increase quantity"
+                    onClick={() => onQuantityChange(Math.min(100, settings.quantity + 1))}
+                    disabled={settings.quantity >= 100}
+                    className="w-11 h-11 flex items-center justify-center text-lg font-bold leading-none text-ink hover:bg-raised disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    +
+                  </button>
+                </div>
+                ) : (
+                  <span className="font-semibold">{settings.quantity}</span>
+                )}
+              </dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Est. Time</dt>
+              <dd className="font-semibold">{formatPrintTime(quote.printTime)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Print Subtotal</dt>
+              <dd className="font-semibold tabular-nums">{formatPrice(quote.totalCost)}</dd>
+            </div>
+            <div className="flex justify-between gap-4">
+              <dt className="text-muted">Shipping Fee</dt>
+              <dd className="font-semibold tabular-nums text-right">
+                {isPickup
+                  ? 'FREE (Pickup)'
+                  : isFreeDeliveryEligible
+                  ? `FREE (was ${formatPrice(baseShippingFee)})`
+                  : formatPrice(shippingFee)}
+              </dd>
+            </div>
+            <div className="pt-3 flex flex-wrap items-baseline justify-between gap-x-4">
+              <dt className="display-3">Grand Total</dt>
+              <dd className="font-display text-5xl leading-none font-black tabular-nums">{formatPrice(totalWithShipping)}</dd>
+            </div>
+          </dl>
         </div>
-      </div>
+      </aside>
 
-      <div className="p-4 bg-gray-100 dark:bg-voltcraft-gray-900/50 rounded-lg text-sm space-y-3">
-        <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">File</span>
-            <p className="text-gray-900 dark:text-white truncate">{fileName}</p>
-          </div>
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Material</span>
-            <p className="text-gray-900 dark:text-white">{material.shortName} ({settings.color})</p>
-          </div>
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Quantity</span>
-            {onQuantityChange ? (
-              <div className="mt-1 inline-flex items-center rounded-lg border border-gray-300 dark:border-voltcraft-gray-700 overflow-hidden">
-                <button
-                  type="button"
-                  aria-label="Decrease quantity"
-                  onClick={() => onQuantityChange(Math.max(1, settings.quantity - 1))}
-                  disabled={settings.quantity <= 1}
-                  className="w-8 h-8 flex items-center justify-center text-lg font-bold leading-none text-gray-700 dark:text-voltcraft-gray-300 hover:bg-gray-200 dark:hover:bg-voltcraft-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  −
-                </button>
+      <div className="pt-9 lg:pt-0 space-y-10 lg:space-y-12">
+        {uploadSize > LARGE_UPLOAD_BYTES && (
+          <p className="golden rounded-lg p-5">
+            Your files are large ({Math.round(uploadSize / (1024 * 1024))} MB), so checkout can take a few minutes on a
+            slow connection. If they don&apos;t fit in our email, your confirmation will ask you for a download link.
+          </p>
+        )}
+
+        <section>
+          <h2 className="display-3 mb-5">Your details</h2>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-5">
+            {[
+              { key: 'name', label: 'Full Name *', type: 'text', placeholder: 'Your full name', deliveryOnly: false },
+              { key: 'email', label: 'Email Address *', type: 'email', placeholder: 'you@example.com', deliveryOnly: false },
+              { key: 'phone', label: 'Phone Number *', type: 'tel', placeholder: '+234 xxx xxx xxxx', deliveryOnly: false },
+              { key: 'address', label: 'Street Address *', type: 'text', placeholder: 'House number and street', deliveryOnly: true },
+              { key: 'city', label: 'City *', type: 'text', placeholder: 'Lagos', deliveryOnly: true },
+              { key: 'state', label: 'State/Province *', type: 'text', placeholder: 'Lagos State', deliveryOnly: true },
+              { key: 'country', label: 'Country *', type: 'text', placeholder: 'Nigeria', deliveryOnly: true },
+              { key: 'postalCode', label: 'Postal Code', type: 'text', placeholder: '100001', deliveryOnly: true }
+            ].filter((field) => !field.deliveryOnly || !isPickup).map((field) => (
+              <div key={field.key}>
+                <label className="block font-semibold mb-2">
+                  {field.label}
+                </label>
                 <input
-                  type="number"
-                  min={1}
-                  max={100}
-                  value={settings.quantity}
-                  onChange={(e) => {
-                    const n = Math.round(Number(e.target.value))
-                    onQuantityChange(Number.isFinite(n) ? Math.min(100, Math.max(1, n)) : 1)
-                  }}
-                  className="w-12 h-8 text-center bg-transparent text-gray-900 dark:text-white font-medium focus:outline-none [appearance:textfield] [&::-webkit-outer-spin-button]:appearance-none [&::-webkit-inner-spin-button]:appearance-none"
+                  type={field.type}
+                  value={formData[field.key as keyof CustomerInfo] || ''}
+                  onChange={(event) => updateField(field.key as keyof CustomerInfo, event.target.value)}
+                  className={`field ${errors[field.key as keyof CustomerInfo] ? '!border-warn' : ''}`}
+                  placeholder={field.placeholder}
                 />
-                <button
-                  type="button"
-                  aria-label="Increase quantity"
-                  onClick={() => onQuantityChange(Math.min(100, settings.quantity + 1))}
-                  disabled={settings.quantity >= 100}
-                  className="w-8 h-8 flex items-center justify-center text-lg font-bold leading-none text-gray-700 dark:text-voltcraft-gray-300 hover:bg-gray-200 dark:hover:bg-voltcraft-gray-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                >
-                  +
-                </button>
+                {errors[field.key as keyof CustomerInfo] && (
+                  <p className="text-warn text-sm mt-1.5 pl-6">{errors[field.key as keyof CustomerInfo]}</p>
+                )}
               </div>
-            ) : (
-              <p className="text-gray-900 dark:text-white">{settings.quantity}</p>
-            )}
+            ))}
           </div>
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Est. Time</span>
-            <p className="text-gray-900 dark:text-white">{formatPrintTime(quote.printTime)}</p>
+        </section>
+
+        <section className="space-y-4">
+          <h2 className="display-3">Delivery Method *</h2>
+          <div className="grid grid-cols-2 gap-3">
+            {[
+              { method: 'delivery' as const, icon: Truck, title: 'Deliver to me', text: 'Shipped to your address' },
+              { method: 'pickup' as const, icon: Store, title: 'Pickup', text: 'Collect, no delivery fee' }
+            ].map(({ method, icon: Icon, title, text }) => (
+              <button
+                key={method}
+                type="button"
+                aria-pressed={deliveryMethod === method}
+                onClick={() => setDeliveryMethod(method)}
+                className={`choice p-4 sm:p-6 ${deliveryMethod === method ? 'golden' : ''}`}
+              >
+                <Icon className="w-7 h-7 mb-3" strokeWidth={1.75} />
+                <span className="block text-lg leading-tight font-semibold">{title}</span>
+                <span className="block text-muted mt-1">{text}</span>
+              </button>
+            ))}
           </div>
+
+          {isPickup ? (
+            <div className="panel rounded-lg p-5 text-muted flex items-start gap-2">
+              <Store className="w-4 h-4 text-muted flex-shrink-0 mt-0.5" />
+              <span>Pick up from our workshop. We&apos;ll email you as soon as your order is printed and ready to collect.</span>
+            </div>
+          ) : (
+            <div>
+              <label className="block font-semibold mb-2">
+                Shipping Zone *
+              </label>
+              <select
+                value={shippingZoneId}
+                onChange={(event) => {
+                  setShippingZoneId(event.target.value)
+                  if (errors.shippingZone) {
+                    setErrors((prev) => ({ ...prev, shippingZone: undefined }))
+                  }
+                }}
+                className={`field ${errors.shippingZone ? '!border-warn' : ''}`}
+              >
+                {SHIPPING_ZONES.map((zone) => (
+                  <option key={zone.id} value={zone.id}>
+                    {zone.label} - {formatPrice(zone.fee)}
+                  </option>
+                ))}
+              </select>
+              <p className="text-sm text-muted mt-2 pl-6">Delivery takes {getShippingZoneById(shippingZoneId)?.eta}.</p>
+              {errors.shippingZone && <p className="text-warn text-sm mt-1.5 pl-6">{errors.shippingZone}</p>}
+            </div>
+          )}
+        </section>
+
+        <div>
+          <label className="block font-semibold mb-2">Additional Notes</label>
+          <textarea
+            value={formData.notes || ''}
+            onChange={(event) => updateField('notes', event.target.value)}
+            rows={3}
+            className="field resize-none"
+            placeholder="Delivery instructions, color preferences, or special requirements."
+          />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 border-t border-gray-300/60 dark:border-voltcraft-gray-700 pt-3">
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Print Subtotal</span>
-            <p className="text-gray-900 dark:text-white font-medium">{formatPrice(quote.totalCost)}</p>
-          </div>
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Shipping Fee</span>
-            <p className="text-gray-900 dark:text-white font-medium">
-              {isPickup
-                ? 'FREE (Pickup)'
-                : isFreeDeliveryEligible
-                ? `FREE (was ${formatPrice(baseShippingFee)})`
-                : formatPrice(shippingFee)}
+        <section>
+          <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-1">
+            <h2 className="display-3">{paystackOnly ? 'Payment' : 'Payment Methods'}</h2>
+            <p>
+              <span className="text-muted">Total to Pay </span>
+              <span className="font-display text-3xl leading-none font-black tabular-nums">{formatPrice(totalWithShipping)}</span>
             </p>
           </div>
-          <div>
-            <span className="text-gray-500 dark:text-voltcraft-gray-500">Grand Total</span>
-            <p className="text-voltcraft-primary font-semibold">{formatPrice(totalWithShipping)}</p>
-          </div>
-        </div>
-      </div>
-
-      <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-        {[
-          { key: 'name', label: 'Full Name *', type: 'text', placeholder: 'Your full name', deliveryOnly: false },
-          { key: 'email', label: 'Email Address *', type: 'email', placeholder: 'you@example.com', deliveryOnly: false },
-          { key: 'phone', label: 'Phone Number *', type: 'tel', placeholder: '+234 xxx xxx xxxx', deliveryOnly: false },
-          { key: 'address', label: 'Street Address *', type: 'text', placeholder: 'House number and street', deliveryOnly: true },
-          { key: 'city', label: 'City *', type: 'text', placeholder: 'Lagos', deliveryOnly: true },
-          { key: 'state', label: 'State/Province *', type: 'text', placeholder: 'Lagos State', deliveryOnly: true },
-          { key: 'country', label: 'Country *', type: 'text', placeholder: 'Nigeria', deliveryOnly: true },
-          { key: 'postalCode', label: 'Postal Code', type: 'text', placeholder: '100001', deliveryOnly: true }
-        ].filter((field) => !field.deliveryOnly || !isPickup).map((field) => (
-          <div key={field.key}>
-            <label className="block text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300 mb-2">
-              {field.label}
-            </label>
-            <input
-              type={field.type}
-              value={formData[field.key as keyof CustomerInfo] || ''}
-              onChange={(event) => updateField(field.key as keyof CustomerInfo, event.target.value)}
-              className={`w-full px-4 py-3 bg-white dark:bg-voltcraft-dark border-2 rounded-lg text-gray-900 dark:text-white placeholder-voltcraft-gray-500 focus:outline-none transition-colors ${
-                errors[field.key as keyof CustomerInfo]
-                  ? 'border-red-500'
-                  : 'border-gray-200 dark:border-voltcraft-gray-800 focus:border-voltcraft-primary'
-              }`}
-              placeholder={field.placeholder}
-            />
-            {errors[field.key as keyof CustomerInfo] && (
-              <p className="text-red-500 text-xs mt-1">{errors[field.key as keyof CustomerInfo]}</p>
-            )}
-          </div>
-        ))}
-      </div>
-
-      <div className="space-y-3">
-        <label className="block text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300 flex items-center gap-2">
-          <Truck className="w-4 h-4 text-voltcraft-primary" />
-          Delivery Method *
-        </label>
-
-        <div className="grid grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={() => setDeliveryMethod('delivery')}
-            className={`p-3 rounded-lg border-2 text-left transition-all ${
-              !isPickup
-                ? 'border-voltcraft-primary bg-voltcraft-primary/10'
-                : 'border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-            }`}
-          >
-            <span className="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
-              <Truck className="w-4 h-4" /> Deliver to me
-            </span>
-            <span className="block text-xs text-gray-500 dark:text-voltcraft-gray-500 mt-1">
-              Shipped to your address
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setDeliveryMethod('pickup')}
-            className={`p-3 rounded-lg border-2 text-left transition-all ${
-              isPickup
-                ? 'border-voltcraft-primary bg-voltcraft-primary/10'
-                : 'border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-            }`}
-          >
-            <span className="flex items-center gap-2 font-medium text-gray-900 dark:text-white">
-              <Store className="w-4 h-4" /> Pickup
-            </span>
-            <span className="block text-xs text-gray-500 dark:text-voltcraft-gray-500 mt-1">
-              Collect &mdash; no delivery fee
-            </span>
-          </button>
-        </div>
-
-        {isPickup ? (
-          <div className="rounded-lg border border-gray-200 dark:border-voltcraft-gray-800 bg-gray-50 dark:bg-voltcraft-darker p-3 text-sm text-gray-600 dark:text-voltcraft-gray-400 flex items-start gap-2">
-            <Store className="w-4 h-4 text-voltcraft-primary flex-shrink-0 mt-0.5" />
-            <span>Pick up from our workshop. We&apos;ll email you as soon as your order is printed and ready to collect.</span>
-          </div>
-        ) : (
-          <div>
-            <label className="block text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300 mb-2">
-              Shipping Zone *
-            </label>
-            <select
-              value={shippingZoneId}
-              onChange={(event) => {
-                setShippingZoneId(event.target.value)
-                if (errors.shippingZone) {
-                  setErrors((prev) => ({ ...prev, shippingZone: undefined }))
-                }
-              }}
-              className={`w-full px-4 py-3 bg-white dark:bg-voltcraft-dark border-2 rounded-lg text-gray-900 dark:text-white focus:outline-none transition-colors ${
-                errors.shippingZone
-                  ? 'border-red-500'
-                  : 'border-gray-200 dark:border-voltcraft-gray-800 focus:border-voltcraft-primary'
-              }`}
+          <p className="mt-2 mb-5 text-muted">
+            {isFreeDeliveryEligible
+              ? `You unlocked free delivery for orders above ${formatPrice(FREE_DELIVERY_THRESHOLD_NGN)}.`
+              : `Shipping fee is included in checkout total. Free delivery applies above ${formatPrice(FREE_DELIVERY_THRESHOLD_NGN)}.`}
+          </p>
+          <div className={`grid grid-cols-1 gap-3 ${paystackOnly ? '' : 'sm:grid-cols-2'}`}>
+            <button
+              type="button"
+              onClick={handlePaystackPayment}
+              disabled={isPaystackLoading || isSolanaLoading || isSolanaVerifying}
+              className="btn btn-main min-h-[64px]"
             >
-              {SHIPPING_ZONES.map((zone) => (
-                <option key={zone.id} value={zone.id}>
-                  {zone.label} - {formatPrice(zone.fee)} ({zone.eta})
-                </option>
-              ))}
-            </select>
-            {errors.shippingZone && <p className="text-red-500 text-xs mt-1">{errors.shippingZone}</p>}
-          </div>
-        )}
-      </div>
+              {isPaystackLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <CreditCard className="w-4 h-4" />}
+              {isPaystackLoading ? 'Preparing Paystack...' : 'Pay with Paystack'}
+            </button>
 
-      <div>
-        <label className="block text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300 mb-2">Additional Notes</label>
-        <textarea
-          value={formData.notes || ''}
-          onChange={(event) => updateField('notes', event.target.value)}
-          rows={3}
-          className="w-full px-4 py-3 bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 rounded-lg text-gray-900 dark:text-white placeholder-voltcraft-gray-500 focus:outline-none focus:border-voltcraft-primary transition-colors resize-none"
-          placeholder="Delivery instructions, color preferences, or special requirements."
-        />
-      </div>
-
-      <div className="rounded-lg border border-gray-200 dark:border-voltcraft-gray-800 p-4 space-y-3 bg-white dark:bg-voltcraft-dark">
-        <h4 className="text-sm font-semibold text-gray-900 dark:text-white flex items-center gap-2">
-          <MapPin className="w-4 h-4 text-voltcraft-primary" />
-          Payment Methods
-        </h4>
-        <p className="text-xs text-gray-500 dark:text-voltcraft-gray-500">
-          {isFreeDeliveryEligible
-            ? `You unlocked free delivery for orders above ${formatPrice(FREE_DELIVERY_THRESHOLD_NGN)}.`
-            : `Shipping fee is included in checkout total. Free delivery applies above ${formatPrice(FREE_DELIVERY_THRESHOLD_NGN)}.`}
-        </p>
-
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-          <button
-            type="button"
-            onClick={handlePaystackPayment}
-            disabled={isPaystackLoading || isSolanaLoading || isSolanaVerifying}
-            className="px-4 py-3 rounded-lg bg-voltcraft-primary text-white font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {isPaystackLoading ? <Loader2 className="w-4 h-4 spinner" /> : <CreditCard className="w-4 h-4" />}
-            {isPaystackLoading ? 'Preparing Paystack...' : 'Pay with Paystack'}
-          </button>
-
-          <button
-            type="button"
-            onClick={handleCreateSolanaInvoice}
-            disabled={isPaystackLoading || isSolanaLoading || isSolanaVerifying}
-            className="px-4 py-3 rounded-lg bg-gray-900 dark:bg-voltcraft-darker text-white font-semibold hover:opacity-90 transition-opacity disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-          >
-            {isSolanaLoading ? <Loader2 className="w-4 h-4 spinner" /> : <Wallet className="w-4 h-4" />}
-            {isSolanaLoading ? 'Creating Invoice...' : 'Pay with Solana Pay'}
-          </button>
-        </div>
-      </div>
-
-      {solanaInvoice && (
-        <div className="rounded-lg border border-gray-200 dark:border-voltcraft-gray-800 p-4 bg-white dark:bg-voltcraft-dark space-y-3">
-          <h4 className="text-sm font-semibold text-gray-900 dark:text-white">Solana Pay Invoice</h4>
-          <p className="text-xs text-gray-600 dark:text-voltcraft-gray-400">
-            Send exactly <strong>{solanaInvoice.amountSol} SOL</strong> using the QR code or wallet link below, then click verify.
-          </p>
-          <p className="text-xs text-gray-500 dark:text-voltcraft-gray-500">
-            Live rate used: 1 SOL = {formatPrice(solanaInvoice.solToNgnRate)}
-          </p>
-          <div className="flex flex-col sm:flex-row gap-4 sm:items-center">
-            <img src={solanaInvoice.qrUrl} alt="Solana Pay QR" className="w-40 h-40 rounded-md border border-gray-200 dark:border-voltcraft-gray-800" />
-            <div className="space-y-2">
-              <a
-                href={solanaInvoice.paymentUrl}
-                target="_blank"
-                rel="noreferrer"
-                className="inline-block px-3 py-2 rounded-lg bg-voltcraft-primary text-white text-sm font-semibold"
-              >
-                Open in Wallet
-              </a>
-              <p className="text-xs text-gray-500 break-all max-w-xs">Reference: {solanaInvoice.reference}</p>
+            {!paystackOnly && (
               <button
                 type="button"
-                onClick={handleVerifySolanaPayment}
-                disabled={isSolanaVerifying || isPaystackLoading || isSolanaLoading}
-                className="px-3 py-2 rounded-lg bg-green-600 text-white text-sm font-semibold hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center gap-2"
+                onClick={handleCreateSolanaInvoice}
+                disabled={isPaystackLoading || isSolanaLoading || isSolanaVerifying}
+                className="btn btn-soft min-h-[64px]"
               >
-                {isSolanaVerifying ? <Loader2 className="w-4 h-4 spinner" /> : <CheckCircle className="w-4 h-4" />}
-                {isSolanaVerifying ? 'Verifying...' : 'I Have Paid, Verify'}
+                {isSolanaLoading ? <Loader2 className="w-4 h-4 animate-spin" /> : <Wallet className="w-4 h-4" />}
+                {isSolanaLoading ? 'Creating Invoice...' : 'Pay with Solana Pay'}
               </button>
+            )}
+          </div>
+        </section>
+
+        {solanaInvoice && (
+          <div className="panel rounded-lg p-6 space-y-3">
+            <h4 className="display-3">Solana Pay Invoice</h4>
+            <p className="text-muted">
+              Send exactly <strong>{solanaInvoice.amountSol} SOL</strong> using the QR code or wallet link below, then click verify.
+            </p>
+            <p className="text-sm text-muted">
+              Live rate used: 1 SOL = {formatPrice(solanaInvoice.solToNgnRate)}
+            </p>
+            <div className="flex flex-col sm:flex-row gap-4 sm:items-center">
+              <img src={solanaInvoice.qrUrl} alt="Solana Pay QR" className="w-40 h-40 rounded-md" />
+              <div className="space-y-2">
+                <a
+                  href={solanaInvoice.paymentUrl}
+                  target="_blank"
+                  rel="noreferrer"
+                  className="btn btn-main"
+                >
+                  Open in Wallet
+                </a>
+                <p className="text-sm text-muted break-all max-w-xs">Reference: {solanaInvoice.reference}</p>
+                <button
+                  type="button"
+                  onClick={handleVerifySolanaPayment}
+                  disabled={isSolanaVerifying || isPaystackLoading || isSolanaLoading}
+                  className="btn btn-soft"
+                >
+                  {isSolanaVerifying ? <Loader2 className="w-4 h-4 animate-spin" /> : <CheckCircle className="w-4 h-4" />}
+                  {isSolanaVerifying ? 'Verifying...' : 'I Have Paid, Verify'}
+                </button>
+              </div>
             </div>
           </div>
-        </div>
-      )}
+        )}
 
-      {submitError && <p className="text-red-500 text-sm text-center">{submitError}</p>}
+        {submitError && <p className="text-warn font-semibold" role="alert">{submitError}</p>}
 
-      <p className="text-gray-500 dark:text-voltcraft-gray-500 text-xs text-center">
-        By paying, you authorize Voltcraft to process this order and ship it to the provided address.
-      </p>
-    </motion.div>
+        <p className="text-faint text-sm">
+          By paying, you authorize Voltcraft to process this order and ship it to the provided address.
+        </p>
+      </div>
+    </div>
   )
 }
 

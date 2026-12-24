@@ -1,9 +1,17 @@
 import { useCallback, useState } from 'react'
-import { useDropzone } from 'react-dropzone'
-import { motion, AnimatePresence } from 'framer-motion'
+import { useDropzone, type FileRejection } from 'react-dropzone'
 import { Upload, FileText, AlertCircle, CheckCircle, Loader2 } from 'lucide-react'
-import { parseModelFileParts, isValidFileType } from '../utils/modelParser'
+import { analyzeModelFile, isValidFileType } from '../utils/modelParser'
 import { FileAnalysis } from '../types'
+
+const MAX_FILES = 10
+const MAX_FILE_MB = 100
+const LARGE_FILE_BYTES = 25 * 1024 * 1024
+
+export interface AnalyzedFile {
+  file: File
+  analysis: FileAnalysis
+}
 
 const formatBytes = (bytes: number): string => {
   if (bytes < 1024) return `${bytes} B`
@@ -11,89 +19,90 @@ const formatBytes = (bytes: number): string => {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`
 }
 
+const describeUnsupported = (name: string): string => {
+  if (/\.(step|stp|iges|igs|sldprt|sldasm|x_t|f3d|ipt|dwg|dxf|scad|blend|fbx|ply|amf)$/i.test(name)) {
+    return 'Please export it from your design program as STL, OBJ or 3MF.'
+  }
+  if (/\.(zip|rar|7z)$/i.test(name)) return 'Please unzip it and upload the models inside.'
+  if (/\.(gcode|bgcode)$/i.test(name)) return 'Please upload the 3D model, not the sliced file.'
+  return 'We accept STL, OBJ and 3MF.'
+}
+
+// Reasons a file is turned away before we even open it.
+const findProblem = (file: File): string | null => {
+  if (!isValidFileType(file)) return describeUnsupported(file.name)
+  if (file.size > MAX_FILE_MB * 1024 * 1024) {
+    return `It is ${formatBytes(file.size)}; the limit is ${MAX_FILE_MB} MB per file.`
+  }
+  return null
+}
+
 interface FileUploadProps {
-  onFilesAnalyzed: (
-    files: File[],
-    analysis: FileAnalysis,
-    perFileAnalyses: Array<{ file: File; analysis: FileAnalysis }>
-  ) => void
+  files: File[]
+  onFilesAnalyzed: (entries: AnalyzedFile[]) => void
+  onClear: () => void
   isAnalyzing: boolean
   setIsAnalyzing: (value: boolean) => void
 }
 
-const FileUpload = ({ onFilesAnalyzed, isAnalyzing, setIsAnalyzing }: FileUploadProps) => {
-  const [error, setError] = useState<string | null>(null)
-  const [uploadedFiles, setUploadedFiles] = useState<File[]>([])
+interface Problem {
+  name: string
+  reason: string
+}
 
-  const onDrop = useCallback(async (acceptedFiles: File[]) => {
-    setError(null)
-    
-    if (acceptedFiles.length === 0) return
+const FileUpload = ({ files, onFilesAnalyzed, onClear, isAnalyzing, setIsAnalyzing }: FileUploadProps) => {
+  const [problems, setProblems] = useState<Problem[]>([])
+  const [tooMany, setTooMany] = useState<number | null>(null)
+  const [progress, setProgress] = useState<{ index: number; total: number; file: File } | null>(null)
 
-    for (const file of acceptedFiles) {
-      if (!isValidFileType(file)) {
-        setError(`Invalid file type: ${file.name}. Please upload STL, OBJ, or 3MF files only.`)
-        return
-      }
+  const onDrop = useCallback(async (accepted: File[], rejections: FileRejection[]) => {
+    const dropped = [...accepted, ...rejections.map((rejection) => rejection.file)]
+    if (dropped.length === 0) return
 
-      if (file.size > 100 * 1024 * 1024) {
-        setError(`File too large: ${file.name}. Maximum size is 100MB per file.`)
-        return
-      }
+    setProblems([])
+    setTooMany(null)
+    if (dropped.length > MAX_FILES) {
+      setTooMany(dropped.length)
+      return
     }
 
-    setUploadedFiles(acceptedFiles)
+    const found: Problem[] = []
+    const candidates = dropped.filter((file) => {
+      const reason = findProblem(file)
+      if (reason) found.push({ name: file.name, reason })
+      return !reason
+    })
+
     setIsAnalyzing(true)
-
+    const analyzed: AnalyzedFile[] = []
     try {
-      const partsResults = await Promise.all(acceptedFiles.map((file) => parseModelFileParts(file)))
-
-      const firstInvalid = partsResults.find((res) => !res.analysis.isValid)
-      if (firstInvalid) {
-        setError(firstInvalid?.analysis.errors[0] || 'Failed to analyze one or more files')
-        return
+      // One at a time: opening ten large models at once can exhaust a phone.
+      for (const [index, file] of candidates.entries()) {
+        setProgress({ index, total: candidates.length, file })
+        try {
+          analyzed.push({ file, analysis: await analyzeModelFile(file) })
+        } catch (error) {
+          found.push({ name: file.name, reason: error instanceof Error ? error.message : 'It could not be read.' })
+        }
       }
-
-      const analyses = partsResults.map((r) => r.analysis)
-
-      const mergedAnalysis: FileAnalysis = {
-        volume: analyses.reduce((sum, analysis) => sum + analysis.volume, 0),
-        surfaceArea: analyses.reduce((sum, analysis) => sum + (analysis.surfaceArea || 0), 0),
-        supportVolume: analyses.reduce((sum, analysis) => sum + (analysis.supportVolume || 0), 0),
-        needsSupport: analyses.some((analysis) => analysis.needsSupport),
-        dimensions: {
-          x: Math.max(...analyses.map((analysis) => analysis.dimensions.x)),
-          y: Math.max(...analyses.map((analysis) => analysis.dimensions.y)),
-          z: Math.max(...analyses.map((analysis) => analysis.dimensions.z))
-        },
-        triangleCount: analyses.reduce((sum, analysis) => sum + analysis.triangleCount, 0),
-        isValid: true,
-        errors: []
-      }
-
-      const perFileAnalyses = acceptedFiles.map((file, index) => ({
-        file,
-        analysis: analyses[index]
-      }))
-
-      onFilesAnalyzed(acceptedFiles, mergedAnalysis, perFileAnalyses)
-    } catch (err) {
-      setError('Error analyzing file. Please try again.')
     } finally {
+      setProgress(null)
       setIsAnalyzing(false)
     }
+
+    setProblems(found)
+    if (analyzed.length > 0) onFilesAnalyzed(analyzed)
   }, [onFilesAnalyzed, setIsAnalyzing])
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
+    // Limits are checked in onDrop so that every rejected file gets a reason.
     accept: {
-      'application/sla': ['.stl'],
       'model/stl': ['.stl'],
-      'application/octet-stream': ['.stl', '.obj', '.3mf'],
       'model/obj': ['.obj'],
-      'model/3mf': ['.3mf']
+      'model/3mf': ['.3mf'],
+      'application/octet-stream': ['.stl', '.obj', '.3mf']
     },
-    maxFiles: 10,
     disabled: isAnalyzing
   })
 
@@ -101,132 +110,114 @@ const FileUpload = ({ onFilesAnalyzed, isAnalyzing, setIsAnalyzing }: FileUpload
     <div className="w-full">
       <div
         {...getRootProps()}
-        className={`relative border-2 border-dashed rounded-lg p-8 md:p-12 text-center cursor-pointer transition-all duration-300 ${
-          isDragActive
-            ? 'border-voltcraft-secondary bg-voltcraft-secondary/10'
-            : 'border-gray-300 dark:border-white/20 hover:border-white/30 bg-white dark:bg-voltcraft-dark'
-        } ${isAnalyzing ? 'pointer-events-none opacity-60' : ''}`}
+        className={`relative p-6 py-12 md:p-12 min-h-[340px] lg:min-h-[clamp(380px,calc(100svh-430px),600px)] flex flex-col justify-center text-center cursor-pointer transition-colors ${
+          isDragActive ? 'golden' : 'bg-sheet hover:bg-raised'
+        } ${isAnalyzing ? 'pointer-events-none' : ''}`}
       >
         <input {...getInputProps()} />
 
-        {/* initial={false} renders the first state at full opacity immediately,
-            so the dropzone text never gets stuck invisible until a click. */}
-        <AnimatePresence mode="wait" initial={false}>
-          {isAnalyzing ? (
-            <motion.div
-              key="analyzing"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="flex flex-col items-center gap-4"
-            >
-              <Loader2 className="w-16 h-16 text-voltcraft-secondary spinner" />
-              <div>
-                <p className="text-gray-900 dark:text-white font-semibold text-lg">Analyzing your model...</p>
-                <p className="text-gray-600 dark:text-voltcraft-gray-400 text-sm mt-1">
-                  Calculating volume and dimensions
+        {isAnalyzing ? (
+          <div className="flex flex-col items-center gap-4" role="status">
+            <Loader2 className="w-12 h-12 text-live animate-spin" />
+            <div className="max-w-full">
+              <p className="font-display text-4xl leading-none font-extrabold">
+                {progress && progress.total > 1
+                  ? `Analyzing model ${progress.index + 1} of ${progress.total}...`
+                  : 'Analyzing your model...'}
+              </p>
+              {progress && <p className="text-muted text-sm mt-1 truncate">{progress.file.name}</p>}
+              {progress && progress.file.size > LARGE_FILE_BYTES && (
+                <p className="text-faint text-sm mt-1">
+                  This is a large file ({formatBytes(progress.file.size)}), so it can take up to a minute.
                 </p>
-              </div>
-            </motion.div>
-          ) : uploadedFiles.length > 0 && !error ? (
-            <motion.div
-              key="uploaded"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="flex flex-col items-center gap-4"
-            >
-              <div className="w-16 h-16 rounded-full bg-green-500/20 flex items-center justify-center">
-                <CheckCircle className="w-10 h-10 text-green-500" />
-              </div>
-              <div>
-                <p className="text-gray-900 dark:text-white font-semibold text-lg">
-                  {uploadedFiles.length === 1 ? uploadedFiles[0].name : `${uploadedFiles.length} files selected`}
-                </p>
-                <p className="text-gray-600 dark:text-voltcraft-gray-400 text-sm mt-1">
-                  {formatBytes(uploadedFiles.reduce((total, file) => total + file.size, 0))}
-                </p>
-              </div>
-              {uploadedFiles.length > 1 && (
-                <div className="w-full max-w-md rounded-lg bg-gray-50 dark:bg-voltcraft-darker p-3 text-left">
-                  <p className="text-xs text-gray-500 dark:text-voltcraft-gray-500 mb-2">Uploaded models</p>
-                  <ul className="space-y-1 text-sm text-gray-700 dark:text-voltcraft-gray-300">
-                    {uploadedFiles.slice(0, 5).map((file) => (
-                      <li key={file.name}>{file.name}</li>
-                    ))}
-                    {uploadedFiles.length > 5 && (
-                      <li className="text-gray-500 dark:text-voltcraft-gray-500">+{uploadedFiles.length - 5} more</li>
-                    )}
-                  </ul>
-                </div>
               )}
-              <button
-                onClick={(e) => {
-                  e.stopPropagation()
-                  setUploadedFiles([])
-                }}
-                className="text-voltcraft-secondary hover:text-voltcraft-primary text-sm font-medium"
-              >
-                Upload different files
-              </button>
-            </motion.div>
-          ) : (
-            <motion.div
-              key="dropzone"
-              initial={{ opacity: 0, scale: 0.9 }}
-              animate={{ opacity: 1, scale: 1 }}
-              exit={{ opacity: 0, scale: 0.9 }}
-              className="flex flex-col items-center gap-4"
+            </div>
+          </div>
+        ) : files.length > 0 ? (
+          <div className="flex flex-col items-center gap-4">
+            <div className="w-16 h-16 rounded-full bg-earth/15 flex items-center justify-center">
+              <CheckCircle className="w-9 h-9 text-earth" />
+            </div>
+            <div className="max-w-full">
+              <p className="font-display text-4xl leading-none font-extrabold break-words">
+                {files.length === 1 ? files[0].name : `${files.length} models ready`}
+              </p>
+              <p className="text-muted text-sm mt-1">
+                {formatBytes(files.reduce((total, file) => total + file.size, 0))}
+              </p>
+            </div>
+            {files.length > 1 && (
+              <ul className="w-full max-w-md bg-ground rounded-lg p-4 text-left space-y-1 text-ink">
+                {files.map((file, index) => (
+                  <li key={index} className="truncate">{index + 1}. {file.name}</li>
+                ))}
+              </ul>
+            )}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation()
+                setProblems([])
+                onClear()
+              }}
+              className="link"
             >
-              <div className={`w-20 h-20 rounded-full flex items-center justify-center transition-colors ${
-                isDragActive ? 'bg-voltcraft-secondary/20' : 'bg-gray-50 dark:bg-voltcraft-darker'
-              }`}>
-                <Upload className={`w-10 h-10 transition-colors ${
-                  isDragActive ? 'text-voltcraft-secondary' : 'text-gray-600 dark:text-voltcraft-gray-400'
-                }`} />
-              </div>
-              <div>
-                <p className="text-gray-900 dark:text-white font-semibold text-lg">
-                  {isDragActive ? 'Drop your file here' : 'Drag & drop your 3D model'}
-                </p>
-                <p className="text-gray-600 dark:text-voltcraft-gray-400 text-sm mt-1">
-                  or click to browse files
-                </p>
-              </div>
-              <div className="flex items-center gap-2 text-gray-500 dark:text-voltcraft-gray-500 text-sm">
-                <FileText className="w-4 h-4" />
-                <span>Supports STL, OBJ, 3MF (up to 10 files, 100MB each)</span>
-              </div>
-            </motion.div>
-          )}
-        </AnimatePresence>
+              Upload different files
+            </button>
+          </div>
+        ) : (
+          <div className="flex flex-col items-center gap-4">
+            <div className="w-20 h-20 rounded-full flex items-center justify-center bg-gold">
+              <Upload className="w-7 h-7 md:w-8 md:h-8 text-live-ink" />
+            </div>
+            <div>
+              <p className="display-2 !text-[clamp(2.5rem,4.4vw,4.5rem)]">
+                {isDragActive ? (
+                  'Drop your files here'
+                ) : (
+                  <>
+                    <span className="lg:hidden">Tap to choose your 3D model</span>
+                    <span className="hidden lg:inline">Drag &amp; drop your 3D model</span>
+                  </>
+                )}
+              </p>
+              <p className="hidden lg:block text-muted text-lg mt-2">or click to browse files</p>
+            </div>
+            <div className="flex items-center gap-2 text-muted max-w-[46ch]">
+              <FileText className="hidden sm:block w-5 h-5 shrink-0" />
+              <span>STL, OBJ or 3MF, including multi-plate projects. Up to {MAX_FILES} files, {MAX_FILE_MB} MB each.</span>
+            </div>
+          </div>
+        )}
       </div>
 
-      {/* Error Message */}
-      <AnimatePresence>
-        {error && (
-          <motion.div
-            initial={{ opacity: 0, y: -10 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: -10 }}
-            className="mt-4 p-4 bg-red-500/10 border border-red-500/30 rounded-lg flex items-start gap-3"
-          >
-            <AlertCircle className="w-5 h-5 text-red-500 flex-shrink-0 mt-0.5" />
-            <div>
-              <p className="text-red-400 font-medium">{error}</p>
-              <button
-                onClick={() => {
-                  setError(null)
-                  setUploadedFiles([])
-                }}
-                className="text-red-500 text-sm mt-1 hover:underline"
-              >
-                Try again
-              </button>
-            </div>
-          </motion.div>
-        )}
-      </AnimatePresence>
+      {(tooMany !== null || problems.length > 0) && (
+        <div className="mt-4 p-4 bg-warn/10 rounded-lg flex items-start gap-3" role="alert">
+          <AlertCircle className="w-5 h-5 text-warn shrink-0 mt-0.5" />
+          <div className="min-w-0 text-sm text-ink">
+            {tooMany !== null ? (
+              <p className="font-medium">
+                You chose {tooMany} files. Please upload up to {MAX_FILES} at a time.
+              </p>
+            ) : (
+              <>
+                <p className="font-medium">
+                  {files.length > 0
+                    ? `${problems.length === 1 ? 'One file was' : `${problems.length} files were`} skipped and not included in your quote:`
+                    : `We couldn't use ${problems.length === 1 ? 'this file' : 'these files'}:`}
+                </p>
+                <ul className="mt-1 space-y-1">
+                  {problems.map((problem, index) => (
+                    <li key={index} className="break-words">
+                      <span className="font-medium">{problem.name}</span>: {problem.reason}
+                    </li>
+                  ))}
+                </ul>
+              </>
+            )}
+          </div>
+        </div>
+      )}
     </div>
   )
 }

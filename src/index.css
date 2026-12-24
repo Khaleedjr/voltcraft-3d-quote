@@ -2,66 +2,214 @@
 @tailwind components;
 @tailwind utilities;
 
+/* Arabic on name signs only. cv01 is the plain, closed form of the letter used on every sign. */
+@font-face {
+  font-family: "Reem Kufi";
+  src: url("./assets/fonts/ReemKufi-Bold.ttf") format("truetype");
+  font-weight: 700;
+  font-display: swap;
+}
+
+/* The site is made of flat sheets of colour, taken from the filaments and the brand:
+     .day     white in both themes
+     .night   charcoal in both themes
+     .golden  gold in both themes
+     .pop     gold in the light theme, charcoal in the dark one
+     .flip    the other way round
+     .page    the colour of the page itself, for use inside another sheet
+   The header takes the colour of the first sheet: .white-top or .gold-top on that sheet, or .pop.
+   Everything inside a sheet uses the same names (ink, sheet, gold...), so it always fits its colour. */
 @layer base {
-  :root {
-    --background: 0 0% 98%;
-    --foreground: 0 0% 8%;
+  :root,
+  .day,
+  .page,
+  html body:has(.white-top) .site-head {
+    color-scheme: light;
+    --vc-ground: 255 255 255;
+    --vc-sheet: 241 241 239;
+    --vc-raised: 228 227 224;
+    --vc-ink: 25 24 22;
+    --vc-title: 25 24 22;
+    --vc-muted: 82 80 76;
+    --vc-faint: 99 97 92;
+    --vc-line: 205 203 198;
+    --vc-line-soft: 228 227 224;
+    --vc-trace: 150 147 141;
+    --vc-gold: 255 189 89;
+    --vc-gold-hover: 247 174 63;
+    --vc-live: 134 82 6;
+    --vc-live-hover: 106 64 4;
+    --vc-live-ink: 25 24 22;
+    --vc-earth: 34 104 73;
+    --vc-warn: 179 45 31;
+    --logo: url("/media/logo-light.png");
+    --logo-filter: none;
   }
 
-  .dark {
-    /* Matches deep brutalist black #121212 ish */
-    --background: 0 0% 7%; 
-    --foreground: 0 0% 98%;
+  .dark,
+  .night,
+  .flip,
+  .dark .page,
+  .dark .pop {
+    color-scheme: dark;
+    --vc-ground: 25 24 22;
+    --vc-sheet: 38 37 34;
+    --vc-raised: 56 54 50;
+    --vc-ink: 250 249 247;
+    --vc-title: 255 189 89;
+    --vc-muted: 193 190 184;
+    --vc-faint: 163 160 153;
+    --vc-line: 78 76 71;
+    --vc-line-soft: 56 54 50;
+    --vc-trace: 122 119 112;
+    --vc-gold: 255 189 89;
+    --vc-gold-hover: 255 208 138;
+    --vc-live: 255 189 89;
+    --vc-live-hover: 255 208 138;
+    --vc-live-ink: 25 24 22;
+    --vc-earth: 110 196 137;
+    --vc-warn: 255 138 122;
+    --logo: url("/media/logo-dark.png");
+    --logo-filter: none;
+  }
+
+  .golden,
+  .pop,
+  .dark .flip,
+  html body:has(.gold-top) .site-head {
+    color-scheme: light;
+    --vc-ground: 255 189 89;
+    --vc-sheet: 255 205 128;
+    --vc-raised: 255 218 158;
+    --vc-ink: 25 24 22;
+    --vc-title: 25 24 22;
+    --vc-muted: 66 48 20;
+    --vc-faint: 78 57 24;
+    --vc-line: 206 144 48;
+    --vc-line-soft: 224 160 62;
+    --vc-trace: 140 95 25;
+    --vc-gold: 25 24 22;
+    --vc-gold-hover: 58 54 47;
+    --vc-live: 25 24 22;
+    --vc-live-hover: 66 48 20;
+    --vc-live-ink: 255 255 255;
+    --vc-earth: 12 70 44;
+    --vc-warn: 138 22 12;
+    --logo: url("/media/logo-light.png");
+    --logo-filter: brightness(0);
   }
 
   body {
-    @apply font-sans antialiased;
-    background-color: hsl(var(--background));
-    color: hsl(var(--foreground));
+    @apply font-sans antialiased bg-ground text-ink;
   }
+
+  .day,
+  .night,
+  .golden,
+  .pop,
+  .page,
+  .flip {
+    @apply bg-ground text-ink;
+  }
+
+  :focus-visible {
+    outline: 3px solid rgb(var(--vc-live));
+    outline-offset: 3px;
+  }
+}
+
+@layer components {
+  .wrap {
+    @apply max-w-[1920px] mx-auto px-4 sm:px-6 lg:px-10;
+  }
+
+  .logo {
+    @apply block bg-contain bg-center bg-no-repeat aspect-[539/320];
+    background-image: var(--logo);
+    filter: var(--logo-filter);
+  }
+
+  /* Headings are tall, narrow and heavy, like lettering on a poster. */
+  .display-1,
+  .display-2,
+  .display-3 {
+    @apply font-display uppercase;
+    font-weight: 900;
+    text-wrap: balance;
+  }
+  .display-1 { font-size: clamp(3.5rem, 18.5vw, 7.25rem); line-height: 0.86; letter-spacing: -0.01em; color: rgb(var(--vc-title)); }
+  .display-2 { font-size: clamp(2.875rem, 13.5vw, 4.75rem); line-height: 0.88; letter-spacing: -0.005em; }
+  .display-3 { font-size: clamp(1.75rem, 2.3vw, 2.25rem); line-height: 1; font-weight: 800; }
+
+  @media (min-width: 1024px) {
+    .display-1 { font-size: clamp(7.25rem, 11.4vw, 13rem); }
+    .display-2 { font-size: clamp(4.25rem, 6.4vw, 7.5rem); }
+  }
+
+  .btn {
+    @apply inline-flex items-center justify-center gap-2.5 min-h-[56px] px-7 rounded-full font-display text-[1.375rem] leading-none uppercase tracking-[0.01em] whitespace-nowrap transition duration-200 active:scale-[0.98] disabled:opacity-50 disabled:cursor-not-allowed;
+    font-weight: 800;
+  }
+  .btn-main { @apply bg-gold text-live-ink hover:bg-gold-hover; }
+  .btn-soft { @apply bg-ink/10 text-ink hover:bg-ink/20; }
+
+  .link {
+    @apply inline-flex items-center gap-2 py-2 font-semibold text-ink underline decoration-[3px] decoration-gold underline-offset-[7px] transition-colors hover:text-live;
+  }
+
+  .panel { @apply bg-sheet; }
+
+  .field {
+    @apply w-full min-h-[56px] px-6 py-3 bg-sheet border-2 border-transparent rounded-full text-lg text-ink placeholder:text-faint transition-colors hover:bg-raised focus:outline-none focus:border-live;
+  }
+  textarea.field { @apply rounded-md py-4; }
+  .panel .field { @apply bg-ground; }
+
+  /* One of several options. The selected one is also .golden. */
+  .choice { @apply bg-sheet rounded-lg text-left text-ink transition-colors hover:bg-raised; }
+  .panel .choice { @apply bg-ground hover:bg-raised; }
+  .choice.golden { @apply bg-ground hover:bg-ground; }
+
+  .range {
+    @apply w-full h-8 bg-transparent appearance-none cursor-pointer;
+  }
+  .range::-webkit-slider-runnable-track { @apply h-2 rounded-full bg-ink/20; }
+  .range::-moz-range-track { @apply h-2 rounded-full bg-ink/20; }
+  .range::-webkit-slider-thumb { @apply appearance-none w-7 h-7 -mt-2.5 rounded-full bg-gold; }
+  .range::-moz-range-thumb { @apply w-7 h-7 border-0 rounded-full bg-gold; }
 }
 
 @layer utilities {
-  .brutal-border {
-    @apply border-gray-300 dark:border-white/15;
-  }
-  
-  .glass {
-    @apply bg-white/90 dark:bg-[#141414]/90 backdrop-blur-xl brutal-border border-b;
-  }
-  
-  .glass-card {
-    @apply bg-white dark:bg-[#141414] brutal-border border rounded-none shadow-sm relative;
+  .arabic-name {
+    font-family: "Reem Kufi", sans-serif;
+    font-weight: 700;
+    font-feature-settings: "cv01";
   }
 
-  /* Brutalist Nodes for Grid Intersections */
-  .grid-node {
-    @apply absolute w-1.5 h-1.5 bg-black dark:bg-white z-20 pointer-events-none;
+  /* The still life comes in after the words on it, so the headline is read first. */
+  @media (prefers-reduced-motion: no-preference) {
+    .enter { animation: enter 0.7s cubic-bezier(0.16, 1, 0.3, 1) both; }
+    .enter-late { animation: enter 0.9s 0.12s cubic-bezier(0.16, 1, 0.3, 1) both; }
+
+    /* Printed things grow from the ground up, and so do their pictures. */
+    @supports (animation-timeline: view()) {
+      .rise {
+        animation: rise linear both;
+        animation-timeline: view();
+        animation-range: entry 0% entry 70%;
+      }
+    }
   }
-  .node-tl { @apply -top-[3px] -left-[3px]; }
-  .node-tr { @apply -top-[3px] -right-[3px]; }
-  .node-bl { @apply -bottom-[3px] -left-[3px]; }
-  .node-br { @apply -bottom-[3px] -right-[3px]; }
-}
 
-/* Custom Scrollbar */
-::-webkit-scrollbar {
-  width: 10px;
-  height: 10px;
-}
+  @keyframes enter {
+    from { opacity: 0; transform: translateY(36px); }
+  }
 
-::-webkit-scrollbar-track {
-  @apply bg-transparent border-l border-gray-300 dark:border-white/10;
-}
-
-::-webkit-scrollbar-thumb {
-  @apply bg-voltcraft-gray-400 dark:bg-voltcraft-gray-700 rounded-none;
-}
-
-::-webkit-scrollbar-thumb:hover {
-  @apply bg-voltcraft-primary;
+  @keyframes rise {
+    from { transform: translateY(18%); }
+  }
 }
 
 ::selection {
-  @apply bg-voltcraft-primary/40 text-current;
+  background-color: rgb(255 189 89 / 0.5);
 }

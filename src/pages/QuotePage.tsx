@@ -1,17 +1,18 @@
 import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
-import { motion, AnimatePresence } from 'framer-motion'
-import FileUpload from '../components/FileUpload'
+import FileUpload, { type AnalyzedFile } from '../components/FileUpload'
+import ColorSelector from '../components/ColorSelector'
 import ManualDimensions from '../components/ManualDimensions'
 import MaterialSelector from '../components/MaterialSelector'
 import PrintSettingsForm from '../components/PrintSettingsForm'
+import ActionBar from '../components/ActionBar'
 import QuoteSummary from '../components/QuoteSummary'
 import { Material, PrintSettings, FileAnalysis, QuoteResult } from '../types'
 import { getDefaultMaterial } from '../data/materials'
-import { calculateQuote, validateDimensions, BUILD_VOLUME } from '../utils/quoteCalculator'
+import { calculateQuote, formatPrice, validateDimensions, BUILD_VOLUME } from '../utils/quoteCalculator'
 import { getFileExtension } from '../utils/modelParser'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
 import { getPaymentReturn } from '../components/PaymentReturn'
-import { AlertTriangle, ChevronDown, ChevronUp, Upload, Ruler, Maximize2 } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Ruler, Upload } from 'lucide-react'
 
 const ModelViewer = lazyWithRetry(() => import('../components/ModelViewer'))
 const CheckoutForm = lazyWithRetry(() => import('../components/CheckoutForm'))
@@ -24,13 +25,24 @@ interface FileQuoteBreakdownItem {
   file: File
   analysis: FileAnalysis
   material: Material
+  color: string
   quote: QuoteResult
 }
 
 interface FileConfig {
   scale: number
   material: Material
+  color: string
 }
+
+// Switching material keeps the colour when the new material also comes in it.
+const matchColor = (material: Material, color: string): string =>
+  material.colors.includes(color) ? color : material.colors[0]
+
+const round2 = (value: number): number => Math.round(value * 100) / 100
+
+// Small parts would otherwise show as "0 cm³"
+const formatVolume = (value: number): number => (value < 10 ? round2(value) : Math.round(value))
 
 const QuotePage = () => {
   // Detect a payment provider redirect (e.g. returning from Paystack) so we
@@ -38,9 +50,7 @@ const QuotePage = () => {
   const paymentReturn = useMemo(() => getPaymentReturn(), [])
   const [currentStep, setCurrentStep] = useState<Step>('upload')
   const [inputMode, setInputMode] = useState<InputMode>('file')
-  const [files, setFiles] = useState<File[]>([])
-  const [analysis, setAnalysis] = useState<FileAnalysis | null>(null)
-  const [fileAnalyses, setFileAnalyses] = useState<Array<{ file: File; analysis: FileAnalysis }>>([])
+  const [fileAnalyses, setFileAnalyses] = useState<AnalyzedFile[]>([])
   const [fileConfigs, setFileConfigs] = useState<Record<number, FileConfig>>({})
   const [fileQuoteBreakdown, setFileQuoteBreakdown] = useState<FileQuoteBreakdownItem[]>([])
   const [selectedPreviewIndex, setSelectedPreviewIndex] = useState(0)
@@ -60,7 +70,8 @@ const QuotePage = () => {
   const [dimensionWarning, setDimensionWarning] = useState(false)
   const [modelScale, setModelScale] = useState(1.0) // 1.0 = 100% of original size
 
-  const activeAnalysis = inputMode === 'file' ? analysis : manualAnalysis
+  const files = useMemo(() => fileAnalyses.map((entry) => entry.file), [fileAnalyses])
+  const activeAnalysis = inputMode === 'file' ? fileAnalyses[0]?.analysis ?? null : manualAnalysis
 
   // Calculate max scale that fits printer
   const getMaxScale = (baseAnalysis: FileAnalysis | null): number => {
@@ -69,24 +80,30 @@ const QuotePage = () => {
     const maxByX = x > 0 ? BUILD_VOLUME.x / x : 2.0
     const maxByY = y > 0 ? BUILD_VOLUME.y / y : 2.0
     const maxByZ = z > 0 ? BUILD_VOLUME.z / z : 2.0
-    return Math.floor(Math.min(maxByX, maxByY, maxByZ) * 10) / 10 // Round down to 0.1
+    // Round down to a whole percent; never 0, however large the model is
+    return Math.max(0.01, Math.floor(Math.min(maxByX, maxByY, maxByZ) * 100) / 100)
   }
 
   const getScaledAnalysis = (baseAnalysis: FileAnalysis | null, scale: number): FileAnalysis | null => {
     if (!baseAnalysis) return null
     
-    const scaledDimensions = {
-      x: baseAnalysis.dimensions.x * scale,
-      y: baseAnalysis.dimensions.y * scale,
-      z: baseAnalysis.dimensions.z * scale
-    }
+    const scaleDimensions = ({ x, y, z }: FileAnalysis['dimensions']) => ({
+      x: round2(x * scale),
+      y: round2(y * scale),
+      z: round2(z * scale)
+    })
 
     // Volume scales cubically, surface area quadratically
-    const scaledVolume = baseAnalysis.volume * (scale ** 3)
+    const scaledVolume = round2(baseAnalysis.volume * (scale ** 3))
 
     return {
       ...baseAnalysis,
-      dimensions: scaledDimensions,
+      dimensions: scaleDimensions(baseAnalysis.dimensions),
+      plates: baseAnalysis.plates?.map((plate) => ({
+        ...plate,
+        volume: round2(plate.volume * (scale ** 3)),
+        dimensions: scaleDimensions(plate.dimensions)
+      })),
       volume: scaledVolume,
       surfaceArea: baseAnalysis.surfaceArea ? baseAnalysis.surfaceArea * (scale ** 2) : undefined,
       supportVolume: baseAnalysis.supportVolume ? baseAnalysis.supportVolume * (scale ** 3) : undefined
@@ -121,7 +138,7 @@ const QuotePage = () => {
       }
 
       return {
-        volume: scaledPerFile.reduce((sum, entry) => sum + entry.volume, 0),
+        volume: round2(scaledPerFile.reduce((sum, entry) => sum + entry.volume, 0)),
         surfaceArea: scaledPerFile.reduce((sum, entry) => sum + (entry.surfaceArea || 0), 0),
         supportVolume: scaledPerFile.reduce((sum, entry) => sum + (entry.supportVolume || 0), 0),
         needsSupport: scaledPerFile.some((entry) => entry.needsSupport),
@@ -131,6 +148,8 @@ const QuotePage = () => {
           z: Math.max(...scaledPerFile.map((entry) => entry.dimensions.z))
         },
         triangleCount: scaledPerFile.reduce((sum, entry) => sum + entry.triangleCount, 0),
+        partCount: scaledPerFile.reduce((sum, entry) => sum + (entry.partCount || 1), 0),
+        plates: scaledPerFile.flatMap((entry) => entry.plates || []),
         isValid: true,
         errors: []
       }
@@ -144,13 +163,14 @@ const QuotePage = () => {
     if (scaledAnalysis && scaledAnalysis.isValid) {
       if (inputMode === 'file' && fileAnalyses.length > 0) {
         const breakdown = fileAnalyses.map(({ file, analysis: singleAnalysis }, index) => {
-          const fileConfig = fileConfigs[index] || { scale: 1, material }
+          const fileConfig = fileConfigs[index] || { scale: 1, material, color: material.colors[0] }
           const scaledSingleAnalysis = getScaledAnalysis(singleAnalysis, fileConfig.scale) as FileAnalysis
           const singleQuote = calculateQuote(scaledSingleAnalysis, fileConfig.material, settings)
           return {
             file,
             analysis: scaledSingleAnalysis,
             material: fileConfig.material,
+            color: fileConfig.color,
             quote: singleQuote
           }
         })
@@ -184,27 +204,18 @@ const QuotePage = () => {
     }
   }, [scaledAnalysis, material, settings, inputMode, modelScale, fileAnalyses, fileConfigs])
 
-  const handleFilesAnalyzed = (
-    uploadedFiles: File[],
-    fileAnalysis: FileAnalysis,
-    perFileAnalyses: Array<{ file: File; analysis: FileAnalysis }>
-  ) => {
-    setFiles(uploadedFiles)
-    setAnalysis(fileAnalysis)
-    setFileAnalyses(perFileAnalyses)
+  const handleFilesAnalyzed = useCallback((entries: AnalyzedFile[]) => {
+    const defaultMaterial = getDefaultMaterial()
+    setFileAnalyses(entries)
     setFileConfigs(
-      uploadedFiles.reduce<Record<number, FileConfig>>((acc, _file, index) => {
-        acc[index] = {
-          scale: 1,
-          material: getDefaultMaterial()
-        }
-        return acc
-      }, {})
+      Object.fromEntries(
+        entries.map((_, index) => [index, { scale: 1, material: defaultMaterial, color: defaultMaterial.colors[0] }])
+      )
     )
     setSelectedPreviewIndex(0)
     setInputMode('file')
     // Stay on upload step to show 3D preview first - user clicks to continue
-  }
+  }, [])
 
   const handleManualDimensionsChange = useCallback((newAnalysis: FileAnalysis | null) => {
     setManualAnalysis(newAnalysis)
@@ -213,14 +224,17 @@ const QuotePage = () => {
     }
   }, [])
 
+  const goToConfigure = () => {
+    setCurrentStep('configure')
+    window.scrollTo({ top: 0 })
+  }
+
   const handleProceedToOrder = () => {
     setCurrentStep('order')
     window.scrollTo({ top: 0, behavior: 'smooth' })
   }
 
   const resetToUpload = () => {
-    setFiles([])
-    setAnalysis(null)
     setFileAnalyses([])
     setFileConfigs({})
     setFileQuoteBreakdown([])
@@ -238,490 +252,356 @@ const QuotePage = () => {
   const selectedMaterial = inputMode === 'file'
     ? (fileConfigs[selectedPreviewIndex]?.material || material)
     : material
+  const selectedColor = inputMode === 'file'
+    ? (fileConfigs[selectedPreviewIndex]?.color || settings.color)
+    : settings.color
+
+  const updateSelectedFile = (changes: Partial<FileConfig>) => {
+    setFileConfigs((prev) => ({
+      ...prev,
+      [selectedPreviewIndex]: {
+        ...(prev[selectedPreviewIndex] ?? { scale: 1, material, color: material.colors[0] }),
+        ...changes
+      }
+    }))
+  }
+
+  // What the customer is ordering, in words. Files can differ in material and
+  // colour, so spell it out per file whenever they do.
+  const describeChoice = (pick: (item: FileQuoteBreakdownItem) => string, fallback: string): string => {
+    if (inputMode !== 'file' || fileQuoteBreakdown.length === 0) return fallback
+    const choices = fileQuoteBreakdown.map(pick)
+    return choices.every((choice) => choice === choices[0])
+      ? choices[0]
+      : fileQuoteBreakdown.map((item, index) => `${index + 1}. ${item.file.name}: ${choices[index]}`).join('; ')
+  }
+  const orderMaterial: Material = {
+    ...selectedMaterial,
+    shortName: describeChoice((item) => item.material.shortName, selectedMaterial.shortName)
+  }
+  const orderSettings: PrintSettings = {
+    ...settings,
+    color: describeChoice((item) => item.color, selectedColor)
+  }
 
   // Returning from a payment provider: verify and show status at page level,
   // independent of the wizard step (which resets to 'upload' on a fresh load).
   if (paymentReturn) {
     return (
-      <div className="min-h-screen pt-24 pb-16">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-          <Suspense
-            fallback={
-              <div className="min-h-[40vh] flex items-center justify-center text-gray-500 dark:text-voltcraft-gray-500">
-                Confirming your payment…
-              </div>
-            }
-          >
-            <PaymentReturn info={paymentReturn} />
-          </Suspense>
-        </div>
-      </div>
+      <Suspense fallback={<div className="min-h-[60vh] flex items-center justify-center text-faint">Confirming your payment…</div>}>
+        <PaymentReturn info={paymentReturn} />
+      </Suspense>
     )
   }
 
-  return (
-    <div className="min-h-screen pt-24 pb-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Page Header */}
-        <div className="text-center mb-12">
-          <h1 className="text-3xl md:text-4xl   font-bold   text-gray-900 dark:text-white">
-            Get Your <span className="text-voltcraft-primary">Instant Quote</span>
-          </h1>
-          <p className="mt-4 text-gray-600 dark:text-voltcraft-gray-400 max-w-2xl mx-auto">
-            Upload your 3D model or enter dimensions manually to receive 
-            an instant price estimate.
-          </p>
-        </div>
+  const loadingPreview = <div className="h-full flex items-center justify-center bg-sheet text-sm text-faint">Loading 3D preview...</div>
 
-        {/* Progress Steps */}
-        <div className="flex items-center justify-center gap-4 mb-12">
-          {[
-            { key: 'upload', label: '1. Model' },
-            { key: 'configure', label: '2. Configure' },
-            { key: 'order', label: '3. Order' }
-          ].map((step, index) => (
-            <div key={step.key} className="flex items-center">
-              <button
-                onClick={() => {
-                  if (step.key === 'upload') setCurrentStep('upload')
-                  else if (step.key === 'configure' && activeAnalysis) setCurrentStep('configure')
-                  else if (step.key === 'order' && quote) setCurrentStep('order')
-                }}
-                disabled={
-                  (step.key === 'configure' && !activeAnalysis) ||
-                  (step.key === 'order' && !quote)
-                }
-                className={`flex items-center gap-2 px-4 py-2 rounded-lg font-medium transition-all ${
-                  currentStep === step.key
-                    ? 'bg-voltcraft-primary'
-                    : activeAnalysis && (step.key === 'upload' || (step.key === 'configure') || (step.key === 'order' && quote))
-                    ? 'bg-white dark:bg-voltcraft-dark text-gray-700 dark:text-voltcraft-gray-300 hover:bg-white dark:bg-voltcraft-dark/80'
-                    : 'bg-gray-50 dark:bg-voltcraft-darker text-voltcraft-gray-600 cursor-not-allowed'
-                }`}
-              >
-                {step.label}
-              </button>
-              {index < 2 && (
-                <div className={`w-8 h-0.5 mx-2 ${
-                  (index === 0 && activeAnalysis) || (index === 1 && quote)
-                    ? 'bg-voltcraft-secondary'
-                    : 'bg-gray-200 dark:bg-voltcraft-gray-800'
-                }`} />
+  const fileTabs = inputMode === 'file' && files.length > 1 && (
+    <div className="p-4 sm:px-6 lg:px-10 flex flex-wrap gap-2">
+      {files.map((previewFile, index) => (
+        <button
+          key={previewFile.name + index}
+          onClick={() => setSelectedPreviewIndex(index)}
+          className={`max-w-full truncate px-4 min-h-[44px] !rounded-full font-semibold choice ${selectedPreviewIndex === index ? 'golden' : ''}`}
+        >
+          {index + 1}. {previewFile.name}
+        </button>
+      ))}
+    </div>
+  )
+
+  return (
+    <>
+      <section className="golden gold-top">
+        <div className="wrap pt-3 lg:pt-5">
+          <h1 className="display-2">{currentStep === 'order' ? 'Checkout & Shipping' : 'Get Your Instant Quote'}</h1>
+          {currentStep === 'upload' && (
+            <p className="mt-3 lg:mt-4 text-lg lg:text-xl text-muted max-w-[60ch]">
+              Upload your 3D model or enter dimensions manually to receive an instant price estimate.
+            </p>
+          )}
+
+          {/* Progress steps. The open one has the colour of the page, so it reads as the tab of what is below. */}
+          <div className="mt-6 lg:mt-8 -mx-4 sm:-mx-6 lg:mx-0 grid grid-cols-3 lg:max-w-[760px]">
+            {[
+              { key: 'upload', label: 'Model' },
+              { key: 'configure', label: 'Configure' },
+              { key: 'order', label: 'Order' }
+            ].map((step) => {
+              const reachable = step.key === 'upload' || (step.key === 'configure' ? Boolean(activeAnalysis) : Boolean(quote))
+              return (
+                <button
+                  key={step.key}
+                  type="button"
+                  onClick={() => setCurrentStep(step.key as Step)}
+                  disabled={!reachable}
+                  aria-current={currentStep === step.key ? 'step' : undefined}
+                  className={`h-16 lg:h-20 px-2 font-display font-black uppercase leading-none text-2xl min-[360px]:text-[1.625rem] lg:text-[2.75rem] transition-colors disabled:cursor-not-allowed ${
+                    currentStep === step.key ? 'page' : reachable ? 'hover:bg-sheet' : 'text-faint'
+                  }`}
+                >
+                  {step.label}
+                </button>
+              )
+            })}
+          </div>
+        </div>
+      </section>
+
+      {currentStep === 'upload' && (
+        <div>
+          <div className="lg:grid lg:grid-cols-2">
+            <div className="px-4 sm:px-6 lg:px-10 pt-6 lg:pt-10 pb-8 lg:pb-14 space-y-6">
+              <div className="grid grid-cols-2 gap-2" role="group" aria-label="How to describe your model">
+                {[
+                  { mode: 'file' as const, label: 'Upload File', icon: Upload },
+                  { mode: 'manual' as const, label: 'Enter Dimensions', icon: Ruler }
+                ].map(({ mode, label, icon: Icon }) => (
+                  <button
+                    key={mode}
+                    type="button"
+                    aria-pressed={inputMode === mode}
+                    onClick={() => setInputMode(mode)}
+                    className={`choice !rounded-full min-h-[56px] px-2 flex items-center justify-center gap-2 font-semibold whitespace-nowrap ${inputMode === mode ? 'golden' : ''}`}
+                  >
+                    <Icon className="w-4 h-4 shrink-0" />
+                    {label}
+                  </button>
+                ))}
+              </div>
+
+              {inputMode === 'file' ? (
+                <FileUpload
+                  files={files}
+                  onFilesAnalyzed={handleFilesAnalyzed}
+                  onClear={resetToUpload}
+                  isAnalyzing={isAnalyzing}
+                  setIsAnalyzing={setIsAnalyzing}
+                />
+              ) : (
+                <ManualDimensions onDimensionsChange={handleManualDimensionsChange} />
               )}
             </div>
-          ))}
-        </div>
 
-        {/* Content */}
-        <AnimatePresence mode="wait" initial={false}>
-          {currentStep === 'upload' && (
-            <motion.div
-              key="upload"
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-            >
-              <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
-                {/* Left: Upload & Manual Input */}
-                <div className="space-y-6">
-                  {/* Input Mode Tabs */}
-                  <div className="flex gap-2 p-1 bg-gray-50 dark:bg-voltcraft-darker rounded-lg">
-                    <button
-                      onClick={() => setInputMode('file')}
-                      className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium transition-all ${
-                        inputMode === 'file'
-                          ? 'bg-voltcraft-primary text-white'
-                          : 'text-gray-600 dark:text-voltcraft-gray-400 hover:text-gray-900 dark:text-white'
-                      }`}
-                    >
-                      <Upload className="w-4 h-4" />
-                      Upload File
-                    </button>
-                    <button
-                      onClick={() => setInputMode('manual')}
-                      className={`flex-1 flex items-center justify-center gap-2 px-4 py-3 rounded-lg font-medium transition-all ${
-                        inputMode === 'manual'
-                          ? 'bg-voltcraft-primary text-white'
-                          : 'text-gray-600 dark:text-voltcraft-gray-400 hover:text-gray-900 dark:text-white'
-                      }`}
-                    >
-                      <Ruler className="w-4 h-4" />
-                      Enter Dimensions
-                    </button>
-                  </div>
-
-                  {/* File Upload */}
-                  <AnimatePresence mode="wait" initial={false}>
-                    {inputMode === 'file' && (
-                      <motion.div
-                        key="file-upload"
-                        initial={false}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: -20 }}
-                      >
-                        <FileUpload
-                          onFilesAnalyzed={handleFilesAnalyzed}
-                          isAnalyzing={isAnalyzing}
-                          setIsAnalyzing={setIsAnalyzing}
-                        />
-                      </motion.div>
-                    )}
-
-                    {inputMode === 'manual' && (
-                      <motion.div
-                        key="manual-input"
-                        initial={false}
-                        animate={{ opacity: 1, x: 0 }}
-                        exit={{ opacity: 0, x: 20 }}
-                      >
-                        <ManualDimensions 
-                          onDimensionsChange={handleManualDimensionsChange}
-                        />
-                      </motion.div>
-                    )}
-                  </AnimatePresence>
-
-                  {/* Quick proceed button */}
-                  {activeAnalysis && currentStep === 'upload' && (
-                    <motion.button
-                      initial={{ opacity: 0, y: 10 }}
-                      animate={{ opacity: 1, y: 0 }}
-                      onClick={() => setCurrentStep('configure')}
-                      className="w-full px-6 py-4 bg-voltcraft-primary rounded-lg font-semibold text-white hover:opacity-90 transition-opacity"
-                    >
-                      Continue to Configure →
-                    </motion.button>
-                  )}
-                </div>
-
-                {/* Right: 3D Preview */}
-                <div className="lg:sticky lg:top-24 lg:self-start w-full">
-                  <div className="rounded-lg overflow-hidden border border-gray-200 dark:border-white/10 h-[400px] md:h-[500px] lg:h-[600px]">
-                    <ModelViewer 
+            <div className={activeAnalysis ? '' : 'hidden lg:block'}>
+              <div className="lg:sticky lg:top-0">
+                <div className="h-[340px] md:h-[500px] lg:h-[clamp(520px,calc(100svh-300px),760px)]">
+                  <Suspense fallback={loadingPreview}>
+                    <ModelViewer
                       file={inputMode === 'file' ? files[selectedPreviewIndex] ?? null : null}
                       dimensions={viewerDimensions}
                       className="h-full"
                     />
-                  </div>
-                  {inputMode === 'file' && files.length > 1 && (
-                    <div className="mt-3 flex flex-wrap gap-2">
-                      {files.map((previewFile, index) => (
-                        <button
-                          key={previewFile.name + index}
-                          onClick={() => setSelectedPreviewIndex(index)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                            selectedPreviewIndex === index
-                              ? 'bg-voltcraft-primary text-white border-voltcraft-primary'
-                              : 'bg-white dark:bg-voltcraft-dark text-gray-700 dark:text-voltcraft-gray-300 border-gray-200 dark:border-white/10 hover:border-voltcraft-primary/50'
-                          }`}
-                        >
-                          {index + 1}. {previewFile.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-                  <p className="text-center text-gray-500 dark:text-voltcraft-gray-500 text-sm mt-3">
-                    {files.length > 0 ? '3D Model Preview (switch files using buttons above)' : inputMode === 'manual' && manualAnalysis ? 'Dimension Preview' : 'Preview will appear here'}
-                  </p>
+                  </Suspense>
                 </div>
+                {fileTabs}
               </div>
-            </motion.div>
+            </div>
+          </div>
+          {activeAnalysis && (
+            <ActionBar>
+              <button onClick={goToConfigure} className="btn btn-main w-full lg:w-auto">
+                Continue to Configure
+              </button>
+            </ActionBar>
           )}
+        </div>
+      )}
 
-          {currentStep === 'configure' && activeAnalysis && (
-            <motion.div
-              key="configure"
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-            >
-              {/* Dimension Warning */}
-              {dimensionWarning && (
-                <motion.div
-                  initial={{ opacity: 0, y: -10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  className="mb-6 p-4 bg-yellow-500/10 border border-yellow-500/30 rounded-lg flex items-start gap-3"
-                >
-                  <AlertTriangle className="w-5 h-5 text-yellow-500 flex-shrink-0 mt-0.5" />
-                  <div>
-                    <p className="text-yellow-400 font-medium">Model exceeds build volume</p>
-                    <p className="text-yellow-400/80 text-sm mt-1">
-                      {inputMode === 'file' && files.length > 1
-                        ? 'One or more selected files currently exceed build volume. Switch file tabs and reduce the scale for each oversized file.'
-                        : `Your model dimensions (${Math.round(selectedScaledAnalysis?.dimensions.x || 0)} × ${Math.round(selectedScaledAnalysis?.dimensions.y || 0)} × ${Math.round(selectedScaledAnalysis?.dimensions.z || 0)} mm) exceed our printer's build volume (${BUILD_VOLUME.x} × ${BUILD_VOLUME.y} × ${BUILD_VOLUME.z} mm). Use the scale slider above to reduce the size.`}
-                    </p>
-                  </div>
-                </motion.div>
-              )}
-
-              <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-                {/* Left Column - Settings */}
-                <div className="lg:col-span-2 space-y-8">
-                  {/* Model info & 3D Preview */}
-                  <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-                    {/* Info card */}
-                    <div className="p-4 bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-white/10">
-                      <div className="flex items-center justify-between mb-3">
-                        <div>
-                          <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">
-                            {inputMode === 'file' ? 'Uploaded File' : 'Manual Dimensions'}
-                          </p>
-                          <p className="text-gray-900 dark:text-white font-medium">
-                            {inputMode === 'file'
-                              ? (files.length > 1 ? `${files.length} models uploaded` : files[0]?.name)
-                              : `${activeAnalysis.dimensions.x} × ${activeAnalysis.dimensions.y} × ${activeAnalysis.dimensions.z} mm`}
-                          </p>
-                        </div>
-                        <button
-                          onClick={resetToUpload}
-                          className="text-voltcraft-secondary hover:text-voltcraft-primary text-sm font-medium"
-                        >
-                          Change
-                        </button>
-                      </div>
-                      <div className="grid grid-cols-2 gap-2 text-sm">
-                        <div className="p-4 bg-gray-50 dark:bg-voltcraft-darker rounded-lg">
-                          <span className="text-gray-500 dark:text-voltcraft-gray-500">Volume</span>
-                          <p className="text-gray-900 dark:text-white font-medium">{Math.round(scaledAnalysis?.volume || 0)} cm³</p>
-                        </div>
-                        <div className="p-2 bg-gray-50 dark:bg-voltcraft-darker rounded-lg">
-                          <span className="text-gray-500 dark:text-voltcraft-gray-500">Type</span>
-                          <p className="text-gray-900 dark:text-white font-medium">
-                            {inputMode === 'file'
-                              ? `${(getFileExtension(files[selectedPreviewIndex]?.name || '') || 'model').toUpperCase()} File`
-                              : 'Estimated'}
-                          </p>
-                        </div>
-                      </div>
-                    </div>
-
-                    {/* Mini 3D Preview */}
-                    <div className="h-64 md:h-80 rounded-lg overflow-hidden border border-gray-200 dark:border-white/10">
-                      <Suspense
-                        fallback={
-                          <div className="h-full flex items-center justify-center text-sm text-gray-500 dark:text-voltcraft-gray-500">
-                            Loading 3D preview...
-                          </div>
-                        }
-                      >
-                        <ModelViewer 
-                          file={inputMode === 'file' ? files[selectedPreviewIndex] ?? null : null}
-                          dimensions={viewerDimensions}
-                          className="h-full"
-                        />
-                      </Suspense>
-                    </div>
-                  </div>
-
-                  {inputMode === 'file' && files.length > 1 && (
-                    <div className="flex flex-wrap gap-2">
-                      {files.map((previewFile, index) => (
-                        <button
-                          key={`configure-${previewFile.name}-${index}`}
-                          onClick={() => setSelectedPreviewIndex(index)}
-                          className={`px-3 py-1.5 rounded-lg text-xs font-medium border transition-colors ${
-                            selectedPreviewIndex === index
-                              ? 'bg-voltcraft-primary text-white border-voltcraft-primary'
-                              : 'bg-white dark:bg-voltcraft-dark text-gray-700 dark:text-voltcraft-gray-300 border-gray-200 dark:border-white/10 hover:border-voltcraft-primary/50'
-                          }`}
-                        >
-                          {index + 1}. {previewFile.name}
-                        </button>
-                      ))}
-                    </div>
-                  )}
-
-                  {/* Model Scale Slider */}
-                  <div className="p-4 bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-white/10">
-                    <div className="flex items-center justify-between mb-4">
-                      <h4 className="text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300 flex items-center gap-2">
-                        <Maximize2 className="w-4 h-4 text-voltcraft-primary" />
-                        {inputMode === 'file' ? `Scale: ${files[selectedPreviewIndex]?.name || 'Selected file'}` : 'Model Scale'}
-                      </h4>
-                      <span className="text-sm font-semibold text-voltcraft-primary">
-                        {Math.round(selectedFileScale * 100)}% (max {Math.round(maxModelScale * 100)}%)
-                      </span>
-                    </div>
-
-                    <input
-                      type="range"
-                      min="0.25"
-                      max={maxModelScale}
-                      step="0.01"
-                      value={selectedFileScale}
-                      onChange={(e) => {
-                        const nextScale = Number(e.target.value)
-                        if (inputMode === 'file') {
-                          setFileConfigs((prev) => ({
-                            ...prev,
-                            [selectedPreviewIndex]: {
-                              scale: nextScale,
-                              material: prev[selectedPreviewIndex]?.material || material
-                            }
-                          }))
-                        } else {
-                          setModelScale(nextScale)
-                        }
-                      }}
-                      className="w-full h-2 bg-gray-200 dark:bg-voltcraft-gray-800 rounded-lg appearance-none cursor-pointer accent-voltcraft-primary"
-                    />
-
-                    <div className="mt-4 grid grid-cols-2 gap-4 text-xs">
-                      <div>
-                        <p className="text-gray-500 dark:text-voltcraft-gray-500 mb-1">Scaled Dimensions</p>
-                        <p className="text-gray-900 dark:text-white font-medium">
-                          {Math.round(viewerDimensions?.x || 0)} × {Math.round(viewerDimensions?.y || 0)} × {Math.round(viewerDimensions?.z || 0)} mm
-                        </p>
-                      </div>
-                      <div>
-                        <p className="text-gray-500 dark:text-voltcraft-gray-500 mb-1">Max Build Volume</p>
-                        <p className="text-gray-900 dark:text-white font-medium">
-                          {BUILD_VOLUME.x} × {BUILD_VOLUME.y} × {BUILD_VOLUME.z} mm
-                        </p>
-                      </div>
-                    </div>
-
-                    <p className="text-xs text-gray-500 dark:text-voltcraft-gray-500 mt-3">
-                      Adjust the scale to fit your model within the printer's build volume. All costs will update automatically.
-                    </p>
-                  </div>
-
-                  {/* Material Selector */}
-                  <MaterialSelector
-                    selectedMaterial={selectedMaterial}
-                    onSelectMaterial={(newMaterial) => {
-                      if (inputMode === 'file') {
-                        setFileConfigs((prev) => ({
-                          ...prev,
-                          [selectedPreviewIndex]: {
-                            scale: prev[selectedPreviewIndex]?.scale ?? 1,
-                            material: newMaterial
-                          }
-                        }))
-                      } else {
-                        setMaterial(newMaterial)
-                      }
-
-                      if (!newMaterial.colors.includes(settings.color)) {
-                        setSettings(prev => ({ ...prev, color: newMaterial.colors[0] || 'Black' }))
-                      }
-                    }}
-                  />
-
-                  {/* Print Settings */}
-                  <div className="space-y-4">
-                    <button
-                      onClick={() => setShowAdvanced(!showAdvanced)}
-                      className="flex items-center gap-2 text-gray-700 dark:text-voltcraft-gray-300 hover:text-gray-900 dark:text-white transition-colors"
-                    >
-                      {showAdvanced ? <ChevronUp className="w-5 h-5" /> : <ChevronDown className="w-5 h-5" />}
-                      <span className="font-medium">Print Settings</span>
-                      <span className="text-sm text-gray-500 dark:text-voltcraft-gray-500">
-                        ({settings.layerHeight}mm layer, {settings.infillPercentage}% infill)
-                      </span>
-                    </button>
-
-                    <AnimatePresence>
-                      {showAdvanced && (
-                        <motion.div
-                          initial={{ opacity: 0, height: 0 }}
-                          animate={{ opacity: 1, height: 'auto' }}
-                          exit={{ opacity: 0, height: 0 }}
-                          className="overflow-hidden"
-                        >
-                          <div className="p-6 bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-voltcraft-gray-800">
-                            <PrintSettingsForm
-                              settings={settings}
-                              onSettingsChange={setSettings}
-                              availableColors={selectedMaterial.colors}
-                            />
-                          </div>
-                        </motion.div>
-                      )}
-                    </AnimatePresence>
-                  </div>
-                </div>
-
-                {/* Right Column - Quote */}
-                <div className="lg:col-span-1">
-                  <div className="sticky top-24">
-                    {quote && scaledAnalysis && (
-                      <>
-                        <QuoteSummary
-                          fileName={
-                            inputMode === 'file'
-                              ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
-                              : 'Manual Dimensions'
-                          }
-                          uploadedFiles={inputMode === 'file' ? files : []}
-                          analysis={scaledAnalysis}
-                          material={selectedMaterial}
-                          settings={settings}
-                          quote={quote}
-                          fileBreakdown={fileQuoteBreakdown.map((item) => ({
-                            fileName: item.file.name,
-                            materialShortName: item.material.shortName,
-                            analysis: item.analysis,
-                            quote: item.quote
-                          }))}
-                        />
-                        
-                        <motion.button
-                          onClick={handleProceedToOrder}
-                          whileHover={{ scale: 1.02 }}
-                          whileTap={{ scale: 0.98 }}
-                          className="w-full mt-6 px-6 py-4 bg-voltcraft-primary rounded-lg font-semibold text-white hover:opacity-90 transition-opacity text-lg"
-                        >
-                          Proceed to Order
-                        </motion.button>
-                      </>
-                    )}
-                  </div>
-                </div>
-              </div>
-            </motion.div>
-          )}
-
-          {currentStep === 'order' && scaledAnalysis && quote && (
-            <motion.div
-              key="order"
-              initial={false}
-              animate={{ opacity: 1, y: 0 }}
-              exit={{ opacity: 0, y: -20 }}
-              className="max-w-2xl mx-auto"
-            >
-              <div className="p-6 md:p-8 bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-white/10">
-                <Suspense
-                  fallback={
-                    <div className="py-12 text-center text-sm text-gray-500 dark:text-voltcraft-gray-500">
-                      Loading checkout...
-                    </div>
-                  }
-                >
-                  <CheckoutForm
-                    onQuantityChange={(quantity) =>
-                      setSettings((prev) => ({ ...prev, quantity }))
-                    }
-                    fileName={
-                      inputMode === 'file'
-                        ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
-                        : 'Manual Dimensions Entry'
-                    }
-                    uploadedFiles={inputMode === 'file' ? files : []}
-                    analysis={scaledAnalysis}
-                    material={selectedMaterial}
-                    settings={settings}
-                    quote={quote}
+      {currentStep === 'configure' && activeAnalysis && (
+        <div>
+          <div className="lg:grid lg:grid-cols-2 items-start">
+            {/* What you are printing. On a desktop it stays in view while the options on the right are changed. */}
+            <div className="lg:sticky lg:top-0">
+              <div className="h-[300px] md:h-[440px] lg:h-[clamp(320px,calc(100svh-500px),560px)]">
+                <Suspense fallback={loadingPreview}>
+                  <ModelViewer
+                    file={inputMode === 'file' ? files[selectedPreviewIndex] ?? null : null}
+                    dimensions={viewerDimensions}
+                    scale={inputMode === 'file' ? selectedFileScale : 1}
+                    color={selectedColor}
+                    className="h-full"
                   />
                 </Suspense>
               </div>
-            </motion.div>
+              {fileTabs}
+              <div className="px-4 sm:px-6 lg:px-10 pt-6">
+                <div className="flex flex-wrap items-baseline justify-between gap-x-4">
+                  <h2 className="display-3 min-w-0 break-words">
+                    Scale {Math.round(selectedFileScale * 100)}%
+                  </h2>
+                  <span className="text-muted">Largest that fits: {Math.round(maxModelScale * 100)}%</span>
+                </div>
+                <input
+                  type="range"
+                  aria-label={inputMode === 'file' ? `Scale of ${files[selectedPreviewIndex]?.name || 'selected file'}` : 'Model scale'}
+                  min={Math.min(0.25, maxModelScale)}
+                  max={maxModelScale}
+                  step="0.01"
+                  value={selectedFileScale}
+                  onChange={(e) => {
+                    const nextScale = Number(e.target.value)
+                    if (inputMode === 'file') {
+                      updateSelectedFile({ scale: nextScale })
+                    } else {
+                      setModelScale(nextScale)
+                    }
+                  }}
+                  className="range mt-2"
+                />
+                <dl className="mt-2 grid grid-cols-2 gap-4">
+                  <div>
+                    <dt className="text-sm text-muted">{(selectedScaledAnalysis?.plates?.length ?? 0) > 1 ? 'Largest plate' : 'Size'}</dt>
+                    <dd className="font-semibold">
+                      {Math.round(viewerDimensions?.x || 0)} × {Math.round(viewerDimensions?.y || 0)} × {Math.round(viewerDimensions?.z || 0)} mm
+                    </dd>
+                  </div>
+                  <div>
+                    <dt className="text-sm text-muted">Printer can fit</dt>
+                    <dd className="font-semibold">
+                      {BUILD_VOLUME.x} × {BUILD_VOLUME.y} × {BUILD_VOLUME.z} mm
+                    </dd>
+                  </div>
+                </dl>
+              </div>
+            </div>
+
+            <div className="px-4 sm:px-6 lg:px-10 pt-8 lg:pt-10 pb-10 lg:pb-16 space-y-10">
+              {dimensionWarning && (
+                <div className="golden rounded-lg p-5 flex items-start gap-3" role="alert">
+                  <AlertTriangle className="w-5 h-5 flex-shrink-0 mt-1" />
+                  <div>
+                    <p className="font-semibold">Model exceeds build volume</p>
+                    <p className="text-muted mt-1">
+                      {inputMode === 'file' && files.length > 1
+                        ? 'One or more selected files currently exceed build volume. Switch file tabs and reduce the scale for each oversized file.'
+                        : `Your model dimensions (${Math.round(selectedScaledAnalysis?.dimensions.x || 0)} × ${Math.round(selectedScaledAnalysis?.dimensions.y || 0)} × ${Math.round(selectedScaledAnalysis?.dimensions.z || 0)} mm) exceed our printer's build volume (${BUILD_VOLUME.x} × ${BUILD_VOLUME.y} × ${BUILD_VOLUME.z} mm). Use the scale slider to reduce the size.`}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              <div>
+                <div className="flex items-start justify-between gap-4">
+                  <h2 className="display-3 min-w-0 break-words !normal-case">
+                    {inputMode === 'file'
+                      ? (files.length > 1 ? `${files.length} models uploaded` : files[0]?.name)
+                      : `${activeAnalysis.dimensions.x} × ${activeAnalysis.dimensions.y} × ${activeAnalysis.dimensions.z} mm`}
+                  </h2>
+                  <button onClick={resetToUpload} className="link shrink-0 !py-1">
+                    Change
+                  </button>
+                </div>
+                <p className="mt-2 text-muted">
+                  {inputMode === 'file'
+                    ? `${(getFileExtension(files[selectedPreviewIndex]?.name || '') || 'model').toUpperCase()} file`
+                    : 'Estimated from its dimensions'}
+                  , {formatVolume(scaledAnalysis?.volume || 0)} cm³
+                  {(selectedFileAnalysis?.plates?.length ?? 0) > 1 &&
+                    `, ${selectedFileAnalysis?.plates?.filter((plate) => !plate.offPlate).length} plates`}
+                </p>
+              </div>
+
+              <MaterialSelector
+                selectedMaterial={selectedMaterial}
+                onSelectMaterial={(newMaterial) => {
+                  if (inputMode === 'file') {
+                    updateSelectedFile({ material: newMaterial, color: matchColor(newMaterial, selectedColor) })
+                  } else {
+                    setMaterial(newMaterial)
+                    setSettings((prev) => ({ ...prev, color: matchColor(newMaterial, prev.color) }))
+                  }
+                }}
+              />
+
+              <ColorSelector
+                materialName={selectedMaterial.shortName}
+                colors={selectedMaterial.colors}
+                selected={selectedColor}
+                onSelect={(color) => {
+                  if (inputMode === 'file') updateSelectedFile({ color })
+                  else setSettings((prev) => ({ ...prev, color }))
+                }}
+              />
+
+              <div>
+                <button
+                  onClick={() => setShowAdvanced(!showAdvanced)}
+                  aria-expanded={showAdvanced}
+                  className="w-full flex items-center justify-between gap-4 py-2 text-left"
+                >
+                  <span>
+                    <span className="display-3 block">Print Settings</span>
+                    <span className="block mt-1 text-muted">
+                      {settings.layerHeight}mm layer, {settings.infillPercentage}% infill
+                    </span>
+                  </span>
+                  <ChevronDown className={`w-7 h-7 shrink-0 transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`} />
+                </button>
+                {showAdvanced && (
+                  <div className="mt-5">
+                    <PrintSettingsForm settings={settings} onSettingsChange={setSettings} />
+                  </div>
+                )}
+              </div>
+
+              {quote && scaledAnalysis && (
+                <QuoteSummary
+                  fileName={
+                    inputMode === 'file'
+                      ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
+                      : 'Manual Dimensions'
+                  }
+                  uploadedFiles={inputMode === 'file' ? files : []}
+                  analysis={scaledAnalysis}
+                  material={orderMaterial}
+                  settings={orderSettings}
+                  quote={quote}
+                  fileBreakdown={fileQuoteBreakdown.map((item) => ({
+                    fileName: item.file.name,
+                    materialShortName: `${item.material.shortName} ${item.color}`,
+                    analysis: item.analysis,
+                    quote: item.quote
+                  }))}
+                />
+              )}
+            </div>
+          </div>
+          {quote && (
+            <ActionBar>
+              <p className="lg:flex items-baseline gap-4">
+                <span className="block text-sm lg:text-base text-muted leading-tight">Total</span>
+                <span className="block font-display text-4xl lg:text-5xl leading-none font-black tabular-nums">{formatPrice(quote.totalCost)}</span>
+              </p>
+              <button onClick={handleProceedToOrder} className="btn btn-main !px-5 min-[360px]:!px-7">
+                Proceed to Order
+              </button>
+            </ActionBar>
           )}
-        </AnimatePresence>
-      </div>
-    </div>
+        </div>
+      )}
+
+      {currentStep === 'order' && scaledAnalysis && quote && (
+        <div className="wrap lg:pt-14 pb-16 lg:pb-24">
+          <Suspense fallback={<div className="py-12 text-center text-sm text-faint">Loading checkout...</div>}>
+            <CheckoutForm
+              onQuantityChange={(quantity) => setSettings((prev) => ({ ...prev, quantity }))}
+              fileName={
+                inputMode === 'file'
+                  ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
+                  : 'Manual Dimensions Entry'
+              }
+              uploadedFiles={inputMode === 'file' ? files : []}
+              analysis={scaledAnalysis}
+              material={orderMaterial}
+              settings={orderSettings}
+              quote={quote}
+            />
+          </Suspense>
+        </div>
+      )}
+    </>
   )
 }
 
 export default QuotePage
-

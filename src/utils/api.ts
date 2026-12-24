@@ -97,6 +97,12 @@ export const fetchWithTimeout = async (
   }
 }
 
+// Allow for a slow connection (about 1 Mbit/s) when model files are attached.
+export const getUploadTimeout = (files: File[]): number => {
+  const megabytes = files.reduce((sum, file) => sum + file.size, 0) / (1024 * 1024)
+  return Math.round(30000 + megabytes * 8000)
+}
+
 export const isAbortTimeoutError = (error: unknown): boolean => {
   return error instanceof DOMException && error.name === 'AbortError'
 }

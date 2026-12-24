@@ -1,14 +1,23 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" class="dark">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="description" content="Voltcraft 3D Printing Services - Get instant quotes for your 3D printing projects. Upload your STL files and get professional prints with the Bambu Lab A1." />
     <meta name="keywords" content="3D printing, STL, prototyping, Voltcraft, Nigeria, Bambu Lab, rapid prototyping" />
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-    <link href="https://fonts.googleapis.com/css2?family=Outfit:wght@300;400;500;600;700;800&display=swap" rel="stylesheet">
+    <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700..900&family=Familjen+Grotesk:wght@400..700&display=swap" rel="stylesheet">
+    <meta name="theme-color" content="#ffbd59" />
+    <script>
+      // Dark unless the visitor chose light, set before the first paint so it never flashes
+      try { if (localStorage.getItem('voltcraft-theme-choice') === 'light') document.documentElement.classList.remove('dark') } catch {}
+    </script>
+    <script>
+      // Fetch the fonts now. Otherwise they start once the first text is on screen, and the page jumps when they arrive.
+      for (const font of ['900 1em "Big Shoulders Display"', '1em "Familjen Grotesk"']) document.fonts.load(font).catch(() => {})
+    </script>
     <title>Voltcraft 3D Printing Services | Get Instant Quotes</title>
   </head>
   <body>

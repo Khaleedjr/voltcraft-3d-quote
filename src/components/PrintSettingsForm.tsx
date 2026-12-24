@@ -1,11 +1,10 @@
 import { motion } from 'framer-motion'
 import { PrintSettings } from '../types'
-import { Layers, Grid3X3, Combine, Hash, Palette, Shield } from 'lucide-react'
+import { Layers, Grid3X3, Combine, Hash, Shield } from 'lucide-react'
 
 interface PrintSettingsFormProps {
   settings: PrintSettings
   onSettingsChange: (settings: PrintSettings) => void
-  availableColors: string[]
 }
 
 const layerHeightOptions = [
@@ -29,7 +28,7 @@ const infillPresets = [
   { value: 80, label: 'Solid', description: 'Maximum strength' },
 ]
 
-const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: PrintSettingsFormProps) => {
+const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProps) => {
   const updateSetting = <K extends keyof PrintSettings>(
     key: K,
     value: PrintSettings[K]
@@ -38,61 +37,22 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
   }
 
   return (
-    <div className="space-y-6">
-      <h3 className="text-lg font-semibold text-gray-900 dark:text-white">Print Settings</h3>
-      
-      {/* Color */}
-      <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Palette className="w-4 h-4 text-voltcraft-primary" />
-          Material Color
-        </label>
-        <div className="flex flex-wrap gap-2">
-          {availableColors.map((color) => (
-            <motion.button
-              key={color}
-              onClick={() => updateSetting('color', color)}
-              whileHover={{ scale: 1.05 }}
-              whileTap={{ scale: 0.95 }}
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${
-                settings.color === color
-                  ? 'bg-voltcraft-primary text-white'
-                  : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 text-gray-900 dark:text-white hover:border-voltcraft-gray-600'
-              }`}
-            >
-              <div className="flex items-center gap-2">
-                <div 
-                  className="w-3 h-3 rounded-full border border-voltcraft-gray-600 shadow-sm"
-                  style={{ backgroundColor: color.toLowerCase() === 'white' ? '#f0f0f0' : color.toLowerCase() }}
-                />
-                {color}
-              </div>
-            </motion.button>
-          ))}
-        </div>
-      </div>
-
+    <div className="space-y-8">
       {/* Layer Height */}
       <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Layers className="w-4 h-4 text-voltcraft-primary" />
+        <label className="flex items-center gap-2 font-semibold text-lg">
+          <Layers className="w-5 h-5 text-muted" />
           Layer Height (Quality)
         </label>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 xl:grid-cols-5 gap-2 [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1">
           {layerHeightOptions.map((option) => (
             <motion.button
               key={option.value}
               onClick={() => updateSetting('layerHeight', option.value)}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className={`p-3 rounded-lg text-left transition-all ${
-                settings.layerHeight === option.value
-                  ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                  : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-              }`}
+              className={`choice p-4 ${settings.layerHeight === option.value ? 'golden' : ''}`}
             >
-              <div className="font-medium text-gray-900 dark:text-white text-sm">{option.label}</div>
-              <div className="text-xs text-gray-600 dark:text-voltcraft-gray-400 mt-0.5">{option.value}mm</div>
+              <div className="font-semibold">{option.label}</div>
+              <div className="text-sm text-muted mt-0.5">{option.value}mm</div>
             </motion.button>
           ))}
         </div>
@@ -100,25 +60,19 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
 
       {/* Infill */}
       <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Grid3X3 className="w-4 h-4 text-voltcraft-primary" />
+        <label className="flex items-center gap-2 font-semibold text-lg">
+          <Grid3X3 className="w-5 h-5 text-muted" />
           Infill Density (Strength)
         </label>
-        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-2">
+        <div className="grid grid-cols-2 xl:grid-cols-5 gap-2 [&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1">
           {infillPresets.map((option) => (
             <motion.button
               key={option.value}
               onClick={() => updateSetting('infillPercentage', option.value)}
-              whileHover={{ scale: 1.02 }}
-              whileTap={{ scale: 0.98 }}
-              className={`p-3 rounded-lg text-left transition-all ${
-                settings.infillPercentage === option.value
-                  ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                  : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-              }`}
+              className={`choice p-4 ${settings.infillPercentage === option.value ? 'golden' : ''}`}
             >
-              <div className="font-medium text-gray-900 dark:text-white text-sm">{option.label}</div>
-              <div className="text-xs text-gray-600 dark:text-voltcraft-gray-400 mt-0.5">{option.value}%</div>
+              <div className="font-semibold">{option.label}</div>
+              <div className="text-sm text-muted mt-0.5">{option.value}%</div>
             </motion.button>
           ))}
         </div>
@@ -132,11 +86,11 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
             step="5"
             value={settings.infillPercentage}
             onChange={(e) => updateSetting('infillPercentage', parseInt(e.target.value))}
-            className="w-full h-2 bg-gray-200 dark:bg-voltcraft-gray-800 rounded-lg appearance-none cursor-pointer accent-voltcraft-primary"
+            className="range"
           />
-          <div className="flex justify-between text-xs text-gray-500 dark:text-voltcraft-gray-500 mt-1">
+          <div className="flex justify-between text-sm text-faint mt-1">
             <span>5%</span>
-            <span className="text-voltcraft-primary font-medium">{settings.infillPercentage}%</span>
+            <span className="text-live font-medium">{settings.infillPercentage}%</span>
             <span>100%</span>
           </div>
         </div>
@@ -144,8 +98,8 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
 
       {/* Wall strength */}
       <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Shield className="w-4 h-4 text-voltcraft-primary" />
+        <label className="flex items-center gap-2 font-semibold text-lg">
+          <Shield className="w-5 h-5 text-muted" />
           Wall Strength
         </label>
         <div className="flex gap-3">
@@ -155,16 +109,10 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
               <motion.button
                 key={option.value}
                 onClick={() => updateSetting('wallCount', option.value)}
-                whileHover={{ scale: 1.02 }}
-                whileTap={{ scale: 0.98 }}
-                className={`flex-1 p-4 rounded-lg text-left transition-all ${
-                  isSelected
-                    ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                    : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-                }`}
+                className={`choice flex-1 p-4 ${isSelected ? 'golden' : ''}`}
               >
-                <div className="font-medium text-gray-900 dark:text-white">{option.label}</div>
-                <div className="text-xs text-gray-600 dark:text-voltcraft-gray-400 mt-1">
+                <div className="font-semibold text-lg">{option.label}</div>
+                <div className="text-sm text-muted mt-1">
                   {option.description}
                 </div>
               </motion.button>
@@ -175,39 +123,27 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
 
       {/* Support */}
       <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Combine className="w-4 h-4 text-voltcraft-primary" />
+        <label className="flex items-center gap-2 font-semibold text-lg">
+          <Combine className="w-5 h-5 text-muted" />
           Support Structures
         </label>
         <div className="flex gap-3">
           <motion.button
             onClick={() => updateSetting('supportEnabled', false)}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            className={`flex-1 p-4 rounded-lg text-left transition-all ${
-              !settings.supportEnabled
-                ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-            }`}
+            className={`choice flex-1 p-4 ${!settings.supportEnabled ? 'golden' : ''}`}
           >
-            <div className="font-medium text-gray-900 dark:text-white">Automatic</div>
-            <div className="text-xs text-gray-600 dark:text-voltcraft-gray-400 mt-1">
+            <div className="font-semibold text-lg">Automatic</div>
+            <div className="text-sm text-muted mt-1">
               Added only if your model has overhangs
             </div>
           </motion.button>
 
           <motion.button
             onClick={() => updateSetting('supportEnabled', true)}
-            whileHover={{ scale: 1.02 }}
-            whileTap={{ scale: 0.98 }}
-            className={`flex-1 p-4 rounded-lg text-left transition-all ${
-              settings.supportEnabled
-                ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-            }`}
+            className={`choice flex-1 p-4 ${settings.supportEnabled ? 'golden' : ''}`}
           >
-            <div className="font-medium text-gray-900 dark:text-white">Always Add Support</div>
-            <div className="text-xs text-gray-600 dark:text-voltcraft-gray-400 mt-1">
+            <div className="font-semibold text-lg">Always Add Support</div>
+            <div className="text-sm text-muted mt-1">
               Force support even if none is detected
             </div>
           </motion.button>
@@ -216,16 +152,14 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
 
       {/* Quantity */}
       <div className="space-y-3">
-        <label className="flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-voltcraft-gray-300">
-          <Hash className="w-4 h-4 text-voltcraft-primary" />
+        <label className="flex items-center gap-2 font-semibold text-lg">
+          <Hash className="w-5 h-5 text-muted" />
           Quantity
         </label>
         <div className="flex items-center gap-4">
           <motion.button
             onClick={() => updateSetting('quantity', Math.max(1, settings.quantity - 1))}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            className="w-12 h-12 rounded-lg bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600 flex items-center justify-center text-gray-900 dark:text-white text-xl font-bold"
+            className="w-14 h-14 rounded-full bg-sheet hover:bg-raised transition-colors flex items-center justify-center text-ink text-xl font-bold"
           >
             -
           </motion.button>
@@ -236,19 +170,17 @@ const PrintSettingsForm = ({ settings, onSettingsChange, availableColors }: Prin
             max="100"
             value={settings.quantity}
             onChange={(e) => updateSetting('quantity', Math.max(1, Math.min(100, parseInt(e.target.value) || 1)))}
-            className="w-20 h-12 bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 rounded-lg text-center text-gray-900 dark:text-white text-lg font-semibold focus:outline-none focus:border-voltcraft-primary"
+            className="field !w-24 text-center font-semibold !px-2"
           />
           
           <motion.button
             onClick={() => updateSetting('quantity', Math.min(100, settings.quantity + 1))}
-            whileHover={{ scale: 1.05 }}
-            whileTap={{ scale: 0.95 }}
-            className="w-12 h-12 rounded-lg bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600 flex items-center justify-center text-gray-900 dark:text-white text-xl font-bold"
+            className="w-14 h-14 rounded-full bg-sheet hover:bg-raised transition-colors flex items-center justify-center text-ink text-xl font-bold"
           >
             +
           </motion.button>
           
-          <span className="text-gray-600 dark:text-voltcraft-gray-400 text-sm">
+          <span className="text-muted text-sm">
             {settings.quantity > 1 ? 'copies' : 'copy'}
           </span>
         </div>

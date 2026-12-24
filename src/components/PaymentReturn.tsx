@@ -28,6 +28,8 @@ type Status = 'verifying' | 'success' | 'error'
 
 interface Props {
   info: PaymentReturnInfo
+  /** Where the customer ordered from. */
+  backTo?: string
 }
 
 /**
@@ -36,7 +38,7 @@ interface Props {
  * verification lived inside CheckoutForm, which only renders on the final
  * wizard step, so returning from Paystack left the order unconfirmed.
  */
-const PaymentReturn = ({ info }: Props) => {
+const PaymentReturn = ({ info, backTo = '/quote' }: Props) => {
   const [status, setStatus] = useState<Status>('verifying')
   const [referenceNumber, setReferenceNumber] = useState<string>('')
   const [errorMessage, setErrorMessage] = useState<string>('')
@@ -76,7 +78,7 @@ const PaymentReturn = ({ info }: Props) => {
       window.history.replaceState({}, document.title, cleanUrl)
     } catch (error) {
       if (isAbortTimeoutError(error)) {
-        setErrorMessage('Verification timed out. Your payment may still have gone through — try again in a few seconds.')
+        setErrorMessage('Verification timed out. Your payment may still have gone through. Try again in a few seconds.')
       } else {
         setErrorMessage(error instanceof Error ? error.message : 'Unable to verify your payment right now.')
       }
@@ -89,13 +91,13 @@ const PaymentReturn = ({ info }: Props) => {
   }, [verify])
 
   return (
-    <div className="max-w-xl mx-auto">
-      <div className="p-6 md:p-10 bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-white/10 text-center">
+    <section className="golden gold-top">
+      <div className="wrap max-w-[760px] min-h-[62svh] py-14 lg:py-20 flex flex-col justify-center text-center">
         {status === 'verifying' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="py-6">
-            <Loader2 className="w-14 h-14 text-voltcraft-primary spinner mx-auto mb-5" />
-            <h2 className="text-xl font-bold text-gray-900 dark:text-white mb-2">Confirming your payment…</h2>
-            <p className="text-gray-600 dark:text-voltcraft-gray-400 text-sm">
+            <Loader2 className="w-14 h-14 text-live animate-spin mx-auto mb-5" />
+            <h2 className="display-2 mb-4">Confirming your payment…</h2>
+            <p className="text-muted">
               Please wait, this only takes a moment. Do not close this tab.
             </p>
           </motion.div>
@@ -103,23 +105,23 @@ const PaymentReturn = ({ info }: Props) => {
 
         {status === 'success' && (
           <motion.div initial={{ opacity: 0, scale: 0.95 }} animate={{ opacity: 1, scale: 1 }} className="py-4">
-            <div className="w-20 h-20 rounded-full bg-green-500/20 flex items-center justify-center mx-auto mb-6">
-              <CheckCircle className="w-12 h-12 text-green-500" />
+            <div className="w-20 h-20 rounded-full bg-sheet flex items-center justify-center mx-auto mb-6">
+              <CheckCircle className="w-12 h-12 text-earth" />
             </div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-3">Payment received!</h2>
-            <p className="text-gray-600 dark:text-voltcraft-gray-400 max-w-md mx-auto mb-6">
+            <h2 className="display-2 mb-5">Payment received!</h2>
+            <p className="text-lg text-muted max-w-md mx-auto mb-7">
               Your order is confirmed. A confirmation email is on its way with your order details.
             </p>
             {referenceNumber && (
-              <div className="inline-block rounded-lg bg-gray-50 dark:bg-voltcraft-darker border border-gray-200 dark:border-voltcraft-gray-800 px-5 py-3 mb-6">
-                <p className="text-sm text-gray-500 dark:text-voltcraft-gray-500">Order Reference</p>
-                <p className="text-lg font-semibold text-voltcraft-primary">{referenceNumber}</p>
+              <div className="inline-block rounded-lg bg-sheet px-7 py-4 mb-6">
+                <p className="text-sm text-faint">Order Reference</p>
+                <p className="font-display text-3xl font-extrabold tabular-nums">{referenceNumber}</p>
               </div>
             )}
             <div>
               <a
-                href="/quote"
-                className="inline-block px-6 py-3 rounded-lg bg-voltcraft-primary text-white font-semibold hover:opacity-90 transition-opacity"
+                href={backTo}
+                className="btn btn-main"
               >
                 Start a new order
               </a>
@@ -129,33 +131,33 @@ const PaymentReturn = ({ info }: Props) => {
 
         {status === 'error' && (
           <motion.div initial={{ opacity: 0 }} animate={{ opacity: 1 }} className="py-4">
-            <div className="w-20 h-20 rounded-full bg-yellow-500/20 flex items-center justify-center mx-auto mb-6">
-              <AlertTriangle className="w-11 h-11 text-yellow-500" />
+            <div className="w-20 h-20 rounded-full bg-sheet flex items-center justify-center mx-auto mb-6">
+              <AlertTriangle className="w-11 h-11 text-live" />
             </div>
-            <h2 className="text-2xl font-bold text-gray-900 dark:text-white mb-3">We couldn&apos;t confirm the payment</h2>
-            <p className="text-gray-600 dark:text-voltcraft-gray-400 max-w-md mx-auto mb-2">{errorMessage}</p>
-            <p className="text-gray-500 dark:text-voltcraft-gray-500 text-sm max-w-md mx-auto mb-6">
+            <h2 className="display-2 mb-5">We couldn&apos;t confirm the payment</h2>
+            <p className="text-muted max-w-md mx-auto mb-2">{errorMessage}</p>
+            <p className="text-faint text-sm max-w-md mx-auto mb-6">
               If you were charged, keep this reference and contact us:{' '}
-              <span className="font-mono text-gray-700 dark:text-voltcraft-gray-300">{info.reference}</span>
+              <span className="font-semibold text-ink break-all">{info.reference}</span>
             </p>
             <div className="flex items-center justify-center gap-3 flex-wrap">
               <button
                 onClick={() => void verify()}
-                className="px-6 py-3 rounded-lg bg-voltcraft-primary text-white font-semibold hover:opacity-90 transition-opacity"
+                className="btn btn-main"
               >
                 Try again
               </button>
               <a
-                href="/quote"
-                className="px-6 py-3 rounded-lg border border-gray-300 dark:border-voltcraft-gray-700 text-gray-700 dark:text-voltcraft-gray-300 font-medium hover:border-voltcraft-primary/60 transition-colors"
+                href={backTo}
+                className="btn btn-soft"
               >
-                Back to quote
+                Go back
               </a>
             </div>
           </motion.div>
         )}
       </div>
-    </div>
+    </section>
   )
 }
 

@@ -1,272 +1,107 @@
-import { useState } from 'react'
-import { motion } from 'framer-motion'
 import { Link } from 'react-router-dom'
-import { materials } from '../data/materials'
-import { Material } from '../types'
-import { 
-  ArrowRight, 
-  Info, 
-  Thermometer, 
-  Flame, 
-  Droplets,
-  Shield,
-  Feather,
-  Zap
-} from 'lucide-react'
+import { ArrowRight } from 'lucide-react'
+import ClosingBand from '../components/ClosingBand'
+import PageHeader from '../components/PageHeader'
+import PropertyBar from '../components/PropertyBar'
+import { getColorSwatch, materials } from '../data/materials'
+import type { Material } from '../types'
 
-const PropertyBar = ({ value, max = 5, color = 'voltcraft-primary' }: { value: number; max?: number; color?: string }) => (
-  <div className="flex gap-1">
-    {Array.from({ length: max }).map((_, i) => (
-      <div
-        key={i}
-        className={`h-2 w-6 rounded-full ${
-          i < value ? `bg-${color}` : 'bg-gray-200 dark:bg-voltcraft-gray-700'
-        }`}
-      />
-    ))}
-  </div>
+const PROPERTIES: { key: keyof Material['properties']; label: string }[] = [
+  { key: 'strength', label: 'Strength' },
+  { key: 'flexibility', label: 'Flexibility' },
+  { key: 'heatResistance', label: 'Heat resistance' },
+  { key: 'printability', label: 'Printability' }
+]
+
+/** Each material fills one half of the page, and its rows line up with the other's so they can be compared. */
+const MaterialHalf = ({ material }: { material: Material }) => (
+  <article className="odd:bg-sheet px-4 sm:px-6 lg:px-10 py-12 lg:py-20 grid grid-cols-1 lg:row-span-7 lg:[grid-template-rows:subgrid] gap-y-9 lg:gap-y-12">
+    <div className="flex flex-wrap items-end justify-between gap-x-6 gap-y-2">
+      <h2>
+        <span className="block font-display font-black uppercase leading-[0.82] text-[clamp(7rem,34vw,10rem)] lg:text-[clamp(10rem,17vw,19rem)]">{material.shortName}</span>
+        <span className="block mt-3 text-muted">{material.name.split('(')[1]?.replace(')', '')}</span>
+      </h2>
+      <p className="font-display text-4xl lg:text-6xl leading-none font-extrabold">
+        ₦{material.pricePerGram}
+        <span className="block mt-1 font-sans text-base font-normal text-muted">per gram</span>
+      </p>
+    </div>
+
+    <div>
+      <h3 className="sr-only">Available colours</h3>
+      <ul className="flex">
+        {material.colors.map((color) => (
+          <li key={color} className="flex-1 max-w-[20%] text-center">
+            <img
+              src={`/media/objects/${getColorSwatch(color).picture}.webp`}
+              alt=""
+              width={640}
+              height={1100}
+              loading="lazy"
+              decoding="async"
+              className="w-[118%] max-w-none -ml-[9%] h-auto"
+            />
+            <span className="block mt-2 text-sm lg:text-base leading-tight font-semibold">{color}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+
+    <p className="text-lg lg:text-xl max-w-[56ch]">{material.description}</p>
+
+    <div>
+      <h3 className="display-3 mb-5">Properties</h3>
+      <dl className="space-y-3">
+        {PROPERTIES.map(({ key, label: name }) => (
+          <div key={key} className="grid grid-cols-[minmax(0,9rem)_1fr] items-center gap-4">
+            <dt className="text-muted">{name}</dt>
+            <dd>
+              <PropertyBar value={material.properties[key]} />
+            </dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+
+    <div>
+      <h3 className="display-3 mb-4">Recommended print settings</h3>
+      <dl className="flex flex-wrap gap-x-10 gap-y-4">
+        {[
+          ['Nozzle', `${material.nozzleTemp}°C`],
+          ['Bed', `${material.bedTemp}°C`],
+          ['Speed', `${material.printSpeed} mm/s`]
+        ].map(([name, value]) => (
+          <div key={name}>
+            <dt className="text-muted">{name}</dt>
+            <dd className="font-display text-4xl lg:text-5xl leading-none font-extrabold whitespace-nowrap">{value}</dd>
+          </div>
+        ))}
+      </dl>
+    </div>
+
+    <div>
+      <h3 className="display-3 mb-3">Best used for</h3>
+      <p className="text-lg text-muted">{material.suitable.join(', ')}</p>
+    </div>
+
+    <Link to="/quote" className="group btn btn-main self-end lg:justify-self-start">
+      Print with {material.shortName} <ArrowRight className="w-5 h-5 transition-transform group-hover:translate-x-1" />
+    </Link>
+  </article>
 )
 
-const MaterialsPage = () => {
-  const [selectedMaterial, setSelectedMaterial] = useState<Material>(materials[0])
-
-  const getPropertyIcon = (prop: string) => {
-    switch (prop) {
-      case 'strength': return Shield
-      case 'flexibility': return Feather
-      case 'heatResistance': return Flame
-      case 'printability': return Zap
-      default: return Info
-    }
-  }
-
-  return (
-    <div className="min-h-screen pt-24 pb-16">
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-        {/* Header */}
-        <div className="text-center mb-16">
-          <h1 className="text-3xl md:text-4xl   font-bold   text-gray-900 dark:text-white">
-            Materials <span className="text-voltcraft-primary">Guide</span>
-          </h1>
-          <p className="mt-4 text-gray-600 dark:text-voltcraft-gray-400 max-w-2xl mx-auto">
-            Choose the right material for your project. Each material has unique properties 
-            suited for different applications.
-          </p>
-        </div>
-
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-8">
-          {/* Material List */}
-          <div className="lg:col-span-1 space-y-4">
-            <h2 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Available Materials</h2>
-            {materials.map((mat, index) => (
-              <motion.button
-                key={mat.id}
-                initial={{ opacity: 0, x: -20 }}
-                animate={{ opacity: 1, x: 0 }}
-                transition={{ delay: index * 0.1 }}
-                onClick={() => setSelectedMaterial(mat)}
-                className={`w-full p-4 rounded-lg text-left transition-all ${
-                  selectedMaterial.id === mat.id
-                    ? 'bg-voltcraft-primary/20 border-2 border-voltcraft-primary'
-                    : 'bg-white dark:bg-voltcraft-dark border-2 border-gray-200 dark:border-voltcraft-gray-800 hover:border-voltcraft-gray-600'
-                }`}
-              >
-                <div className="flex items-center justify-between">
-                  <div>
-                    <h3 className="font-semibold text-gray-900 dark:text-white">{mat.shortName}</h3>
-                    <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">{mat.name.split('(')[1]?.replace(')', '') || mat.name}</p>
-                  </div>
-                  <div className="text-voltcraft-primary font-semibold">
-                    ₦{mat.pricePerGram}/g
-                  </div>
-                </div>
-              </motion.button>
-            ))}
-          </div>
-
-          {/* Material Details */}
-          <motion.div
-            key={selectedMaterial.id}
-            initial={{ opacity: 0, y: 20 }}
-            animate={{ opacity: 1, y: 0 }}
-            className="lg:col-span-2"
-          >
-            <div className="bg-white dark:bg-voltcraft-dark rounded-lg border border-gray-200 dark:border-voltcraft-gray-800 overflow-hidden">
-              {/* Header */}
-              <div className="p-6 md:p-8 bg-voltcraft-primary/10 border-b border-gray-200 dark:border-voltcraft-gray-800">
-                <div className="flex items-start justify-between">
-                  <div>
-                    <h2 className="text-2xl md:text-3xl   font-bold   text-gray-900 dark:text-white">
-                      {selectedMaterial.shortName}
-                    </h2>
-                    <p className="text-gray-600 dark:text-voltcraft-gray-400 mt-1">{selectedMaterial.name}</p>
-                  </div>
-                  <div className="text-right">
-                    <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">Price per gram</p>
-                    <p className="text-3xl  font-bold   text-voltcraft-primary">₦{selectedMaterial.pricePerGram}</p>
-                  </div>
-                </div>
-              </div>
-
-              {/* Content */}
-              <div className="p-6 md:p-8 space-y-8">
-                {/* Description */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-3 flex items-center gap-2">
-                    <Info className="w-5 h-5 text-voltcraft-primary" />
-                    About this material
-                  </h3>
-                  <p className="text-gray-700 dark:text-voltcraft-gray-300 leading-relaxed">
-                    {selectedMaterial.description}
-                  </p>
-                </div>
-
-                {/* Properties */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Material Properties</h3>
-                  <div className="grid grid-cols-2 gap-4">
-                    {Object.entries(selectedMaterial.properties).map(([key, value]) => {
-                      const Icon = getPropertyIcon(key)
-                      const label = key.replace(/([A-Z])/g, ' $1').replace(/^./, str => str.toUpperCase())
-                      
-                      return (
-                        <div key={key} className="p-4 bg-gray-100 dark:bg-voltcraft-gray-900/50 rounded-lg">
-                          <div className="flex items-center gap-2 text-gray-600 dark:text-voltcraft-gray-400 text-sm mb-2">
-                            <Icon className="w-4 h-4 text-voltcraft-primary" />
-                            {label}
-                          </div>
-                          <PropertyBar value={value} />
-                        </div>
-                      )
-                    })}
-                  </div>
-                </div>
-
-                {/* Print Settings */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Recommended Print Settings</h3>
-                  <div className="grid grid-cols-3 gap-4">
-                    <div className="p-4 bg-gray-100 dark:bg-voltcraft-gray-900/50 rounded-lg text-center">
-                      <Thermometer className="w-5 h-5 text-voltcraft-primary mx-auto mb-2" />
-                      <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">Nozzle Temp</p>
-                      <p className="text-xl font-semibold text-gray-900 dark:text-white">{selectedMaterial.nozzleTemp}°C</p>
-                    </div>
-                    <div className="p-4 bg-gray-100 dark:bg-voltcraft-gray-900/50 rounded-lg text-center">
-                      <Flame className="w-5 h-5 text-voltcraft-primary mx-auto mb-2" />
-                      <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">Bed Temp</p>
-                      <p className="text-xl font-semibold text-gray-900 dark:text-white">{selectedMaterial.bedTemp}°C</p>
-                    </div>
-                    <div className="p-4 bg-gray-100 dark:bg-voltcraft-gray-900/50 rounded-lg text-center">
-                      <Droplets className="w-5 h-5 text-voltcraft-primary mx-auto mb-2" />
-                      <p className="text-sm text-gray-600 dark:text-voltcraft-gray-400">Print Speed</p>
-                      <p className="text-xl font-semibold text-gray-900 dark:text-white">{selectedMaterial.printSpeed} mm/s</p>
-                    </div>
-                  </div>
-                </div>
-
-                {/* Available Colors */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Available Colors</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedMaterial.colors.map((color) => (
-                      <span
-                        key={color}
-                        className="px-4 py-2 rounded-lg bg-gray-100 dark:bg-voltcraft-gray-900/50 text-gray-900 dark:text-white text-sm"
-                      >
-                        {color}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* Best For */}
-                <div>
-                  <h3 className="text-lg font-semibold text-gray-900 dark:text-white mb-4">Best Used For</h3>
-                  <div className="flex flex-wrap gap-2">
-                    {selectedMaterial.suitable.map((use) => (
-                      <span
-                        key={use}
-                        className="px-4 py-2 rounded-lg bg-voltcraft-primary/10 border border-voltcraft-primary/30 text-voltcraft-primary text-sm"
-                      >
-                        {use}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-
-                {/* CTA */}
-                <div className="pt-4 border-t border-gray-200 dark:border-voltcraft-gray-800">
-                  <Link
-                    to="/quote"
-                    className="flex items-center justify-center gap-2 w-full px-6 py-4 bg-voltcraft-primary rounded-lg font-semibold text-white hover:opacity-90 transition-opacity"
-                  >
-                    Print with {selectedMaterial.shortName}
-                    <ArrowRight className="w-5 h-5" />
-                  </Link>
-                </div>
-              </div>
-            </div>
-          </motion.div>
-        </div>
-
-        {/* Comparison Table */}
-        <div className="mt-16">
-          <h2 className="text-2xl   font-bold   text-gray-900 dark:text-white mb-8 text-center">
-            Material Comparison
-          </h2>
-          <div className="overflow-x-auto">
-            <table className="w-full">
-              <thead>
-                <tr className="border-b border-gray-200 dark:border-voltcraft-gray-800">
-                  <th className="text-left py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Material</th>
-                  <th className="text-center py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Price</th>
-                  <th className="text-center py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Strength</th>
-                  <th className="text-center py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Flexibility</th>
-                  <th className="text-center py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Heat Resistance</th>
-                  <th className="text-center py-4 px-4 text-gray-600 dark:text-voltcraft-gray-400 font-medium">Printability</th>
-                </tr>
-              </thead>
-              <tbody>
-                {materials.map((mat) => (
-                  <tr
-                    key={mat.id}
-                    className="border-b border-gray-200 dark:border-voltcraft-gray-800/50 hover:bg-gray-100 dark:bg-voltcraft-gray-900/30 transition-colors"
-                  >
-                    <td className="py-4 px-4">
-                      <span className="font-semibold text-gray-900 dark:text-white">{mat.shortName}</span>
-                    </td>
-                    <td className="py-4 px-4 text-center">
-                      <span className="text-voltcraft-primary font-semibold">₦{mat.pricePerGram}/g</span>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex justify-center">
-                        <PropertyBar value={mat.properties.strength} />
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex justify-center">
-                        <PropertyBar value={mat.properties.flexibility} />
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex justify-center">
-                        <PropertyBar value={mat.properties.heatResistance} />
-                      </div>
-                    </td>
-                    <td className="py-4 px-4">
-                      <div className="flex justify-center">
-                        <PropertyBar value={mat.properties.printability} />
-                      </div>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      </div>
+const MaterialsPage = () => (
+  <>
+    <PageHeader title="Materials Guide" picture="spools">
+      Choose the right material for your project. Each material has unique properties suited for different applications.
+    </PageHeader>
+    <div className="grid grid-cols-1 lg:grid-cols-2">
+      {materials.map((material) => (
+        <MaterialHalf key={material.id} material={material} />
+      ))}
     </div>
-  )
-}
+    <ClosingBand />
+  </>
+)
 
 export default MaterialsPage

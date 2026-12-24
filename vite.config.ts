@@ -3,6 +3,10 @@ import react from '@vitejs/plugin-react'
 
 export default defineConfig({
   plugins: [react()],
+  // harfbuzzjs waits for its own .wasm file as it loads. It is only used by the
+  // lazily loaded name sign preview, so older browsers can still open every page.
+  optimizeDeps: { exclude: ['harfbuzzjs'] },
+  esbuild: { supported: { 'top-level-await': true } },
   build: {
     rollupOptions: {
       output: {

@@ -337,6 +337,69 @@ const buildAttachments = (files = []) => {
   }))
 }
 
+// Email providers reject messages over 20 MB (Brevo) or 25 MB (Gmail), and
+// encoding an attachment makes it a third bigger. One oversized model used to
+// block the whole email, so a paid order could go unannounced.
+const MAX_ATTACHMENT_BYTES = 14 * 1024 * 1024
+
+const fitAttachments = (attachments = []) => {
+  const totalBytes = attachments.reduce((sum, attachment) => sum + attachment.content.length, 0)
+  if (totalBytes <= MAX_ATTACHMENT_BYTES) {
+    return { attachments, omitted: [] }
+  }
+
+  const packed = attachments
+    .map((attachment) => {
+      // STL and OBJ shrink a lot when zipped; 3MF is already compressed.
+      if (!/\.(stl|obj)$/i.test(attachment.filename)) return { attachment, original: attachment }
+      const archive = new AdmZip()
+      archive.addFile(attachment.filename, attachment.content)
+      return {
+        attachment: {
+          filename: `${attachment.filename}.zip`,
+          content: archive.toBuffer(),
+          contentType: 'application/zip'
+        },
+        original: attachment
+      }
+    })
+    .sort((a, b) => a.attachment.content.length - b.attachment.content.length)
+
+  const fitted = []
+  const omitted = []
+  let usedBytes = 0
+  for (const { attachment, original } of packed) {
+    if (usedBytes + attachment.content.length <= MAX_ATTACHMENT_BYTES) {
+      usedBytes += attachment.content.length
+      fitted.push(attachment)
+    } else {
+      omitted.push({ filename: original.filename, bytes: original.content.length })
+    }
+  }
+
+  return { attachments: fitted, omitted }
+}
+
+const escapeHtml = (value) =>
+  String(value).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' })[c])
+
+const renderOmittedFilesHtml = (omitted, instruction) => {
+  if (omitted.length === 0) return ''
+  const list = omitted
+    .map((file) => `<li>${escapeHtml(file.filename)} (${(file.bytes / (1024 * 1024)).toFixed(1)} MB)</li>`)
+    .join('')
+  return `
+    <div style="margin: 16px 0; padding: 12px; border: 1px solid #FFBD59; background: #FFF7E8;">
+      <p style="margin: 0;"><strong>Model files too large to email:</strong></p>
+      <ul>${list}</ul>
+      <p style="margin: 0;">${instruction}</p>
+    </div>
+  `
+}
+
+const ASK_CUSTOMER_FOR_FILES = 'Please get these files from the customer before printing.'
+const SEND_US_YOUR_FILES = 'Please reply with a download link (Google Drive, WeTransfer or similar) so we can print them.'
+
 const renderEstimateHtml = ({
   customerName,
   fileName,
@@ -394,7 +457,7 @@ const renderShippingHtml = (customer) => {
 }
 
 const buildOrderFromRequest = (req) => {
-  const { name, email, phone, address, city, state, country, postalCode, notes, shippingZone, fileName, materialName, color } = req.body
+  const { name, email, phone, address, city, state, country, postalCode, notes, shippingZone, fileName, materialName, color, workshopNote } = req.body
   const settings = parseJsonSafely(req.body.settings)
   const analysis = parseJsonSafely(req.body.analysis)
   const quote = parseJsonSafely(req.body.quote)
@@ -432,6 +495,7 @@ const buildOrderFromRequest = (req) => {
     fileName,
     materialName,
     color,
+    workshopNote: typeof workshopNote === 'string' ? workshopNote.slice(0, 500) : '',
     settings,
     analysis,
     quote,
@@ -460,6 +524,7 @@ const buildOrderFromRequest = (req) => {
 
 const sendOrderEmails = async ({ order, referenceNumber, paymentMethod, paymentTransactionId }) => {
   const { from, adminRecipient } = getMailConfig()
+  const { attachments, omitted } = fitAttachments(order.attachments)
 
   const adminHtml = `
     <div style="font-family: Arial, sans-serif; line-height: 1.5; color: #111827;">
@@ -469,6 +534,8 @@ const sendOrderEmails = async ({ order, referenceNumber, paymentMethod, paymentT
       <p><strong>Customer:</strong> ${order.customer.name}</p>
       <p><strong>Email:</strong> ${order.customer.email}</p>
       <p><strong>Phone:</strong> ${order.customer.phone}</p>
+      ${order.workshopNote ? `<p><strong>For the workshop:</strong> ${escapeHtml(order.workshopNote)}</p>` : ''}
+      ${renderOmittedFilesHtml(omitted, ASK_CUSTOMER_FOR_FILES)}
       ${renderShippingHtml(order.customer)}
       <hr />
       ${renderEstimateHtml({
@@ -492,6 +559,7 @@ const sendOrderEmails = async ({ order, referenceNumber, paymentMethod, paymentT
       <h2>Order Confirmed (${referenceNumber})</h2>
       <p>Hello ${order.customer.name},</p>
       <p>Payment received successfully via <strong>${paymentMethod}</strong>. Your order is now confirmed.</p>
+      ${renderOmittedFilesHtml(omitted, SEND_US_YOUR_FILES)}
       <p><strong>Payment Transaction:</strong> ${paymentTransactionId}</p>
       ${renderShippingHtml(order.customer)}
       <hr />
@@ -519,14 +587,14 @@ const sendOrderEmails = async ({ order, referenceNumber, paymentMethod, paymentT
       to: adminRecipient,
       subject: `Paid Order: ${order.fileName} (${referenceNumber})`,
       html: adminHtml,
-      attachments: order.attachments
+      attachments
     },
     {
       from,
       to: order.customer.email,
       subject: `Order Confirmed (${referenceNumber})`,
       html: customerHtml,
-      attachments: order.attachments
+      attachments
     }
   ])
 }
@@ -607,7 +675,7 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
 
   try {
     const { from, adminRecipient } = getMailConfig()
-    const attachments = buildAttachments(getUploadedFiles(req))
+    const { attachments, omitted } = fitAttachments(buildAttachments(getUploadedFiles(req)))
     const referenceNumber = `VC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 6).toUpperCase()}`
 
     await sendEmailMessages([
@@ -636,6 +704,7 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
         attachments,
         html: `
           <p>An estimate was sent to <strong>${recipientEmail}</strong>.</p>
+          ${renderOmittedFilesHtml(omitted, 'The customer still has these files. Ask for them if they place an order.')}
           ${renderEstimateHtml({
             customerName: 'there',
             fileName,
@@ -877,6 +946,20 @@ app.post('/api/payments/solana/verify', async (req, res) => {
   } catch (error) {
     return res.status(500).json({ error: error instanceof Error ? error.message : 'Unable to verify Solana payment.' })
   }
+})
+
+// Upload limits are enforced before a route runs, so answer in JSON here;
+// otherwise the site only sees an HTML error page.
+app.use((error, _req, res, next) => {
+  if (res.headersSent) return next(error)
+  if (error instanceof multer.MulterError) {
+    const message = error.code === 'LIMIT_FILE_SIZE'
+      ? 'One of your files is over the 100 MB limit.'
+      : 'Please send up to 10 model files at a time.'
+    return res.status(413).json({ error: message })
+  }
+  console.error('[Unhandled Error]', error)
+  return res.status(500).json({ error: 'Something went wrong on our side. Please try again.' })
 })
 
 app.listen(port, () => {

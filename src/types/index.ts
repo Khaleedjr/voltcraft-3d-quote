@@ -40,6 +40,15 @@ export interface QuoteResult {
   modelVolume?: number // cm³ of material in the model itself
 }
 
+// One build plate of a multi-plate project
+export interface PlateSummary {
+  label: string
+  offPlate?: boolean // parked beside the plates in the project
+  partCount: number
+  volume: number // cm³
+  dimensions: { x: number; y: number; z: number } // mm
+}
+
 export interface FileAnalysis {
   volume: number // cm�
   surfaceArea?: number // cm² — drives the wall/shell part of the weight estimate
@@ -52,6 +61,7 @@ export interface FileAnalysis {
   }
   triangleCount: number
   partCount?: number
+  plates?: PlateSummary[] // build plates in the file, in print order
   format?: 'stl' | 'obj' | '3mf'
   isValid: boolean
   errors: string[]

@@ -2,6 +2,8 @@ import { Component, ErrorInfo, ReactNode } from 'react'
 
 interface Props {
   children: ReactNode
+  /** Shown instead of the full-page message when only one part of a page broke. */
+  fallback?: ReactNode
 }
 
 interface State {
@@ -34,17 +36,18 @@ export class ErrorBoundary extends Component<Props, State> {
 
   render() {
     if (this.state.hasError) {
+      if (this.props.fallback !== undefined) return this.props.fallback
       return (
         <div className="min-h-[50vh] flex flex-col items-center justify-center text-center px-6 gap-4">
-          <p className="text-gray-900 dark:text-white font-semibold text-lg">
+          <p className="text-ink font-semibold text-lg">
             Something went wrong loading this page.
           </p>
-          <p className="text-gray-600 dark:text-voltcraft-gray-400 text-sm max-w-sm">
+          <p className="text-muted text-sm max-w-sm">
             This can happen right after we push an update. Reloading almost always fixes it.
           </p>
           <button
             onClick={this.handleReload}
-            className="px-5 py-2.5 rounded-lg bg-voltcraft-primary text-white font-medium hover:opacity-90 transition-opacity"
+            className="btn btn-main"
           >
             Reload page
           </button>
