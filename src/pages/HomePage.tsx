@@ -57,7 +57,8 @@ export default function HomePage() {
                 </Link>
               </div>
             </div>
-            <HeroObjects className="enter-late mx-auto mt-3 -mb-1 w-[70vw] max-w-[20rem] sm:mx-0 sm:ml-auto sm:-mr-6 sm:-mt-16 sm:mb-0 sm:w-[66vw] sm:max-w-none lg:[grid-area:1/1] lg:justify-self-end lg:self-end lg:-mr-6 lg:mt-0 lg:w-[min(calc(var(--w)*0.56),calc((100svh_-_86px_-_var(--w)*0.123)*1.2))]" />
+            {/* On the far right, where the vase ends below the last letter of the title. Its filament runs to the left edge of the screen. */}
+            <HeroObjects className="enter-late [--pic:min(70vw,20rem)] sm:[--pic:66vw] lg:[--pic:min(calc(var(--w)*0.56),calc((100svh_-_110px_-_var(--w)*0.123)*1.2))] w-[var(--pic)] ml-auto mr-[calc(var(--pic)*-0.088)] mt-3 mb-2 sm:-mt-16 sm:mb-4 lg:[grid-area:1/1] lg:self-end lg:mt-0 lg:mb-6" />
           </div>
         </div>
       </section>

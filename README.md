@@ -9,7 +9,7 @@ A modern web application for Voltcraft's 3D printing quote and order system. Bui
 - **Material Selection**: Multiple filament options with property comparisons
 - **Customizable Print Settings**: Layer height, infill density, support structures
 - **Responsive Design**: Works on desktop and mobile devices
-- **Modern UI**: Sleek dark theme with smooth animations
+- **Modern UI**: Light and dark themes with smooth animations
 - **Email Delivery**: Sends uploaded model + order details to admin and estimate copy to customer
 - **Checkout + Payment**: Place orders with shipping details using Paystack or Solana Pay
 

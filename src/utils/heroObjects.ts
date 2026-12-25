@@ -1,9 +1,11 @@
 /* The vase and the spool at the top of the home page act like the real things. The vase turns where it stands
-   and the spool rolls along the floor. A finger, a mouse or scrolling the page moves them, and they come to rest
-   by themselves.
+   and the spool rolls along the floor, where it lays its filament down or winds it up again. A finger, a mouse or
+   scrolling the page moves them, and they come to rest by themselves.
 
    They are pictures, not a live 3D scene, so this is light enough for any phone. The vase looks the same again
    after every rib, and the spool after every opening. A few pictures of one such step, in a loop, are a full turn. */
+
+import { strandTo } from './strand'
 
 type Sheet = ImageBitmap | HTMLImageElement
 type Thing = 'vase' | 'spool'
@@ -35,14 +37,18 @@ const SPOOL_RADIUS = 80
 /** The spool rolls to the right and a little away from you. For every mm, it moves this much across and up the picture. */
 const ACROSS = 0.616
 const UP = 0.15
-/** How far the spool can roll from its place: until it touches the vase, or until it is pulled back. */
+/** How far the spool can roll from its place: until it touches the vase, or until it is pulled back. From there it can
+    still give a little, but never as far as the loop in its filament. */
 const TOUCHES_VASE = 19
-const PULLED_BACK = -130
+const PULLED_BACK = -115
+const GIVES = 28
 
 /** How quickly the vase slows down, and how quickly and calmly the spool rolls back to its place. */
 const FRICTION = 2
 const PULL = 4.6
 const CALM = 0.34
+/** The spool never rolls faster than this, in mm a second. */
+const FASTEST = 900
 
 const degrees = (radians: number) => (radians * 180) / Math.PI
 const clamp = (value: number, limit: number) => Math.max(-limit, Math.min(limit, value))
@@ -84,11 +90,12 @@ const draw = (canvas: HTMLCanvasElement, sheet: Sheet, { count, columns }: typeo
 
 /** Brings the picture inside `root` to life. Returns a function that stops everything. */
 export const bringToLife = (root: HTMLElement): (() => void) => {
-  const find = <T extends HTMLElement>(part: string) => root.querySelector<T>(`[data-part="${part}"]`)!
+  const find = <T extends HTMLElement | SVGElement = HTMLElement>(part: string) => root.querySelector<T>(`[data-part="${part}"]`)!
   const stillVase = find<HTMLImageElement>('vase')
   const vaseCanvas = find<HTMLCanvasElement>('vase-turning')
   const faceCanvas = find<HTMLCanvasElement>('spool-turning')
   const rolling = [find('spool'), find('spool-shadow')]
+  const strand = { strand: find<SVGPathElement>('strand'), shadow: find<SVGPathElement>('strand-shadow') }
   const handles = { vase: find('vase-handle'), spool: find('spool-handle') }
 
   const vase = { angle: 0, speed: 0, goal: 0 }
@@ -110,15 +117,23 @@ export const bringToLife = (root: HTMLElement): (() => void) => {
     vase.speed += by * FRICTION
   }
 
+  /** Rolls the spool this many mm from its place, with its filament. */
+  const roll = (at: number) => {
+    const x = (at * ACROSS * 100) / VIEW.width
+    const y = (-at * UP * 100) / VIEW.height
+    rolling.forEach((part) => (part.style.transform = at ? `translate3d(${x}%, ${y}%, 0)` : ''))
+    const laid = strandTo(at)
+    strand.strand.setAttribute('d', laid.strand)
+    strand.shadow.setAttribute('d', laid.shadow)
+  }
+
   const show = () => {
     if (!sheets) return
     const now = { vase: vase.angle / VASE.step, spool: degrees(spool.at / SPOOL_RADIUS) / FACE.step }
     draw(vaseCanvas, sheets.vase, VASE, shown.vase, now.vase)
     draw(faceCanvas, sheets.face, FACE, shown.spool, now.spool)
     Object.assign(shown, now)
-    const x = (spool.at * ACROSS * 100) / VIEW.width
-    const y = (-spool.at * UP * 100) / VIEW.height
-    rolling.forEach((part) => (part.style.transform = `translate3d(${x}%, ${y}%, 0)`))
+    roll(spool.at)
   }
 
   /** At rest the sharp pictures are shown again. They match the first picture of each sheet. */
@@ -130,7 +145,7 @@ export const bringToLife = (root: HTMLElement): (() => void) => {
     Object.assign(shown, { vase: 0, spool: 0 })
     stillVase.style.visibility = ''
     root.removeAttribute('data-moving')
-    rolling.forEach((part) => (part.style.transform = ''))
+    roll(0)
   }
 
   const move = (seconds: number) => {
@@ -139,8 +154,9 @@ export const bringToLife = (root: HTMLElement): (() => void) => {
       vase.angle += vase.speed * seconds
     }
     if (held?.thing !== 'spool') {
-      const stretch = spool.at + 3 * Math.min(0, spool.at - PULLED_BACK)
-      spool.speed -= (PULL * PULL * stretch + 2 * CALM * PULL * spool.speed) * seconds
+      const tooFar = Math.min(0, spool.at - PULLED_BACK)
+      const pull = PULL * PULL * (spool.at + 24 * tooFar) + 2 * PULL * (tooFar ? 4 * CALM : CALM) * spool.speed
+      spool.speed = clamp(spool.speed - pull * seconds, FASTEST)
       spool.at += spool.speed * seconds
       if (spool.at > TOUCHES_VASE) {
         // It bumps into the vase, which turns it, and rolls back a little.
@@ -212,7 +228,7 @@ export const bringToLife = (root: HTMLElement): (() => void) => {
       held.spoolAt += across / ACROSS
       const tooFar = Math.min(0, held.spoolAt - PULLED_BACK)
       if (held.spoolAt > TOUCHES_VASE && across > 0) turnVase(across * 0.5)
-      spool.at = Math.min(Math.max(held.spoolAt, PULLED_BACK) + tooFar * 0.35, TOUCHES_VASE)
+      spool.at = Math.min(Math.max(held.spoolAt, PULLED_BACK) - GIVES * (1 - Math.exp(tooFar / GIVES / 3)), TOUCHES_VASE)
     }
     wake()
   }
@@ -236,7 +252,7 @@ export const bringToLife = (root: HTMLElement): (() => void) => {
       const stoodStill = time - trail[trail.length - 1].time > 60 || time - first.time < 8
       const speed = stoodStill ? 0 : ((x - first.x) * mm * 1000) / (time - first.time)
       if (thing === 'vase') turnVase(clamp(degrees(speed / VASE_RADIUS), 1400) / FRICTION)
-      else spool.speed = clamp(speed / ACROSS, 1400)
+      else spool.speed = clamp(speed / ACROSS, FASTEST)
     }
     wake()
   }

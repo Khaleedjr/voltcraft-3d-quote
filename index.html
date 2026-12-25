@@ -1,5 +1,5 @@
 <!DOCTYPE html>
-<html lang="en" class="dark">
+<html lang="en">
   <head>
     <meta charset="UTF-8" />
     <link rel="icon" type="image/svg+xml" href="/favicon.svg" />
@@ -11,8 +11,8 @@
     <link href="https://fonts.googleapis.com/css2?family=Big+Shoulders+Display:wght@700..900&family=Familjen+Grotesk:wght@400..700&display=swap" rel="stylesheet">
     <meta name="theme-color" content="#ffbd59" />
     <script>
-      // Dark unless the visitor chose light, set before the first paint so it never flashes
-      try { if (localStorage.getItem('voltcraft-theme-choice') === 'light') document.documentElement.classList.remove('dark') } catch {}
+      // Light unless the visitor chose dark, set before the first paint so it never flashes
+      try { if (localStorage.getItem('voltcraft-theme-choice') === 'dark') document.documentElement.classList.add('dark') } catch {}
     </script>
     <script>
       // Fetch the fonts now. Otherwise they start once the first text is on screen, and the page jumps when they arrive.
