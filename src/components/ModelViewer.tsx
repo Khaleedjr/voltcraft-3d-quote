@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type ElementRef, type MutableRefObject } from 'react'
+import { useEffect, useMemo, useRef, useState, type ElementRef } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { Edges, Environment, Lightformer, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
@@ -6,6 +6,7 @@ import { Box, Loader2, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-reac
 import { ErrorBoundary } from './ErrorBoundary'
 import { useTheme } from '../contexts/ThemeContext'
 import { getColorSwatch, type ColorSwatch } from '../data/materials'
+import { HEAVY_TRIANGLE_COUNT, toGeometry, toMatrix } from '../utils/modelPhoto'
 import { parseModel, type ModelPlate, type ParsedModel } from '../utils/modelParser'
 import { BUILD_VOLUME, validateDimensions } from '../utils/quoteCalculator'
 
@@ -17,17 +18,12 @@ interface ModelViewerProps {
   /** Filament colour name, e.g. "Silk Yellow". */
   color?: string
   className?: string
-  /** Gets a function that takes a picture of the model on a clear background. */
-  photoRef?: MutableRefObject<TakePhoto | null>
 }
-
-export type TakePhoto = () => HTMLCanvasElement | null
 
 type OrbitControlsRef = ElementRef<typeof OrbitControls>
 
 const PLATE_PITCH = BUILD_VOLUME.x + 40 // mm between plates in the overview
 const FIELD_OF_VIEW = 40
-const HEAVY_TRIANGLE_COUNT = 1_500_000 // above this, save the GPU some work
 
 interface ViewTarget {
   center: [number, number, number]
@@ -90,78 +86,6 @@ const CameraRig = ({ target, viewKey }: { target: ViewTarget; viewKey: string })
   return null
 }
 
-const PHOTO_SIZE = 1000
-
-/** The part of a picture that is not empty. */
-const trim = (source: HTMLCanvasElement): HTMLCanvasElement | null => {
-  const copy = document.createElement('canvas')
-  copy.width = source.width
-  copy.height = source.height
-  const context = copy.getContext('2d', { willReadFrequently: true })
-  if (!context) return null
-  context.drawImage(source, 0, 0)
-  const { data } = context.getImageData(0, 0, copy.width, copy.height)
-  let [left, top, right, bottom] = [copy.width, copy.height, -1, -1]
-  for (let y = 0; y < copy.height; y += 1) {
-    for (let x = 0; x < copy.width; x += 1) {
-      if (data[(y * copy.width + x) * 4 + 3] < 8) continue
-      if (x < left) left = x
-      if (x > right) right = x
-      if (y < top) top = y
-      bottom = y
-    }
-  }
-  if (right < left) return null
-  const photo = document.createElement('canvas')
-  photo.width = right - left + 1
-  photo.height = bottom - top + 1
-  photo.getContext('2d')?.drawImage(copy, -left, -top)
-  return photo
-}
-
-const Photographer = ({ photoRef }: { photoRef: MutableRefObject<TakePhoto | null> }) => {
-  const gl = useThree((state) => state.gl)
-  const scene = useThree((state) => state.scene)
-  const camera = useThree((state) => state.camera)
-
-  useEffect(() => {
-    photoRef.current = () => {
-      const beds: THREE.Object3D[] = []
-      scene.traverse((object) => object.name === 'bed' && beds.push(object))
-      // One model stands on its own. Several plates are easier to understand with their beds.
-      const hidden = beds.length === 1 ? beds : []
-      hidden.forEach((bed) => (bed.visible = false))
-      const box = new THREE.Box3()
-      scene.traverseVisible((object) => object instanceof THREE.Mesh && box.expandByObject(object))
-      const { center, radius } = box.getBoundingSphere(new THREE.Sphere())
-      const distance = radius / Math.sin(THREE.MathUtils.degToRad(15))
-      const corner = new THREE.PerspectiveCamera(30, 1, distance / 100, distance * 4)
-      corner.position.set(0.55, 0.62, 0.9).normalize().multiplyScalar(distance).add(center)
-      corner.lookAt(center)
-
-      const size = gl.getSize(new THREE.Vector2())
-      const ratio = gl.getPixelRatio()
-      try {
-        gl.setPixelRatio(1)
-        gl.setSize(PHOTO_SIZE, PHOTO_SIZE, false)
-        gl.render(scene, corner)
-        return trim(gl.domElement)
-      } finally {
-        // Back to what the customer was looking at, before the screen is drawn again.
-        hidden.forEach((bed) => (bed.visible = true))
-        gl.setPixelRatio(ratio)
-        gl.setSize(size.x, size.y, false)
-        gl.render(scene, camera)
-      }
-    }
-    return () => {
-      photoRef.current = null
-    }
-  }, [gl, scene, camera, photoRef])
-
-  return null
-}
-
 const usePlateNumber = (text: string | null, color: string): THREE.Texture | null => {
   const texture = useMemo(() => {
     if (text === null) return null
@@ -189,7 +113,7 @@ const BuildPlate = ({ number, tooBig }: { number: string | null; tooBig: boolean
   const label = usePlateNumber(number, isDark ? '#8f8778' : '#8a7f6a')
 
   return (
-    <group name="bed">
+    <group>
       <mesh position={[0, -1.5, 0]} receiveShadow>
         <boxGeometry args={[BUILD_VOLUME.x, 2, BUILD_VOLUME.y]} />
         <meshStandardMaterial color={isDark ? '#1f1a14' : '#f4f2ee'} roughness={0.95} />
@@ -205,9 +129,6 @@ const BuildPlate = ({ number, tooBig }: { number: string | null; tooBig: boolean
     </group>
   )
 }
-
-const toMatrix = (m: number[]): THREE.Matrix4 =>
-  new THREE.Matrix4().set(m[0], m[3], m[6], m[9], m[1], m[4], m[7], m[10], m[2], m[5], m[8], m[11], 0, 0, 0, 1)
 
 interface PlateContentsProps {
   plate: ModelPlate
@@ -250,16 +171,7 @@ interface ProjectProps {
 }
 
 const Project = ({ model, selectedPlate, scale, swatch, viewKey }: ProjectProps) => {
-  const geometries = useMemo(
-    () =>
-      model.meshes.map((mesh) => {
-        const geometry = new THREE.BufferGeometry()
-        geometry.setAttribute('position', new THREE.BufferAttribute(mesh.positions, 3))
-        geometry.setIndex(new THREE.BufferAttribute(mesh.indices, 1))
-        return geometry
-      }),
-    [model]
-  )
+  const geometries = useMemo(() => model.meshes.map(toGeometry), [model])
   useEffect(() => () => geometries.forEach((geometry) => geometry.dispose()), [geometries])
 
   const { plates } = model
@@ -342,7 +254,7 @@ const formatSize = (plate: ModelPlate, scale: number): string =>
 const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', className, photoRef }: ModelViewerProps) => {
+const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', className }: ModelViewerProps) => {
   const swatch = getColorSwatch(color)
   const controlsRef = useRef<OrbitControlsRef>(null)
   const [autoRotate, setAutoRotate] = useState(() => !prefersReducedMotion())
@@ -433,7 +345,6 @@ const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', class
               <CameraRig target={EMPTY_VIEW} viewKey="empty" />
             </>
           )}
-          {model && photoRef && <Photographer photoRef={photoRef} />}
 
           <OrbitControls ref={controlsRef} makeDefault autoRotate={autoRotate} autoRotateSpeed={1.2} />
         </Canvas>

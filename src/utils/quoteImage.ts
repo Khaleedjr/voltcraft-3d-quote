@@ -7,8 +7,9 @@ export interface QuoteSheet {
   totalNote: string
   rows: Array<{ label: string; value: string }>
   /** Every file with its own price, when there are several. */
-  files: Array<{ name: string; note: string; price: string }>
-  picture: HTMLCanvasElement | null
+  files: Array<{ name: string; note: string; price: string; pictures: HTMLCanvasElement[] }>
+  /** Every build plate, when there is one file. */
+  pictures: HTMLCanvasElement[]
 }
 
 const VALID_DAYS = 7
@@ -77,6 +78,35 @@ const loadLogo = async (): Promise<HTMLCanvasElement> => {
   return canvas
 }
 
+/** Puts pictures side by side and below each other, as large as the space allows. */
+const arrange = (c: CanvasRenderingContext2D, pictures: HTMLCanvasElement[], x: number, y: number, width: number, height: number) => {
+  const gap = pictures.length > 1 ? Math.min(width, height) * 0.06 : 0
+  const inColumns = (columns: number) => {
+    const rows = Math.ceil(pictures.length / columns)
+    const cell = { width: (width - gap * (columns - 1)) / columns, height: (height - gap * (rows - 1)) / rows }
+    const scales = pictures.map((picture) => Math.min(cell.width / picture.width, cell.height / picture.height))
+    const covered = pictures.reduce((sum, picture, index) => sum + picture.width * picture.height * scales[index] ** 2, 0)
+    return { columns, rows, cell, scales, covered }
+  }
+  const { columns, rows, cell, scales } = pictures
+    .map((_, index) => inColumns(index + 1))
+    .reduce((best, next) => (next.covered > best.covered ? next : best))
+
+  pictures.forEach((picture, index) => {
+    const row = Math.floor(index / columns)
+    const inRow = row === rows - 1 ? pictures.length - row * columns : columns
+    const rowStart = x + (width - inRow * cell.width - (inRow - 1) * gap) / 2
+    const [wide, high] = [picture.width * scales[index], picture.height * scales[index]]
+    c.drawImage(
+      picture,
+      rowStart + (index % columns) * (cell.width + gap) + (cell.width - wide) / 2,
+      y + row * (cell.height + gap) + (cell.height - high) / 2,
+      wide,
+      high
+    )
+  })
+}
+
 /** Draws the page and gives the height it needs. */
 const draw = (c: CanvasRenderingContext2D, sheet: QuoteSheet, logo: HTMLCanvasElement | null, height: number): number => {
   const write = (words: string, x: number, y: number, font: string, colour: string, align: CanvasTextAlign = 'left') => {
@@ -109,7 +139,7 @@ const draw = (c: CanvasRenderingContext2D, sheet: QuoteSheet, logo: HTMLCanvasEl
   write(sheet.totalNote, EDGE, base + 66, text(30), ON_GOLD)
 
   // What is printed
-  const column = sheet.picture ? MIDDLE - EDGE - 36 : INSIDE
+  const column = sheet.pictures.length > 0 ? MIDDLE - EDGE - 36 : INSIDE
   let y = top + 72
   c.font = display(60, 800)
   for (const line of wrap(c, sheet.item, column, 4)) {
@@ -134,17 +164,25 @@ const draw = (c: CanvasRenderingContext2D, sheet: QuoteSheet, logo: HTMLCanvasEl
   let filesEnd = textEnd
   if (sheet.files.length > 0) {
     y += 24
-    for (const { name, note, price } of sheet.files) {
-      y += 38
-      c.font = display(40, 800)
-      const priceWidth = c.measureText(price).width
-      write(price, WIDTH - EDGE, y, display(40, 800), INK, 'right')
+    const hasPictures = sheet.files.some(({ pictures }) => pictures.length > 0)
+    const photo = hasPictures ? (sheet.files.length <= 3 ? 240 : sheet.files.length <= 6 ? 190 : 140) : 0
+    const row = hasPictures ? photo + 20 : 94
+    const start = hasPictures ? EDGE + photo + 36 : EDGE
+    for (const { name, note, price, pictures } of sheet.files) {
+      if (hasPictures) {
+        c.fillStyle = SHEET
+        c.fillRect(EDGE, y, photo, photo)
+        if (pictures.length > 0) arrange(c, pictures, EDGE + 16, y + 16, photo - 32, photo - 32)
+      }
+      const line = hasPictures ? y + photo / 2 - 8 : y + 38
+      c.font = display(44, 800)
+      const space = WIDTH - EDGE - start - c.measureText(price).width - 32
+      write(price, WIDTH - EDGE, line, display(44, 800), INK, 'right')
       c.font = text(30, 600)
-      write(wrap(c, name, INSIDE - priceWidth - 32, 1)[0] ?? '', EDGE, y, text(30, 600), INK)
-      y += 36
+      write(wrap(c, name, space, 1)[0] ?? '', start, line, text(30, 600), INK)
       c.font = text(26)
-      write(wrap(c, note, INSIDE - priceWidth - 32, 1)[0] ?? '', EDGE, y, text(26), MUTED)
-      y += 20
+      write(wrap(c, note, space, 1)[0] ?? '', start, line + 38, text(26), MUTED)
+      y += row
     }
     filesEnd = y
   }
@@ -152,20 +190,11 @@ const draw = (c: CanvasRenderingContext2D, sheet: QuoteSheet, logo: HTMLCanvasEl
   // How to reach us
   const foot = 236
   const footTop = height - foot
-  if (sheet.picture) {
+  if (sheet.pictures.length > 0) {
     c.fillStyle = SHEET
     const space = WIDTH - MIDDLE
     c.fillRect(MIDDLE, top, space, footTop - top)
-    const room = { width: space - 88, height: footTop - top - 120 }
-    const { width, height: high } = sheet.picture
-    const scale = Math.min(room.width / width, room.height / high)
-    c.drawImage(
-      sheet.picture,
-      MIDDLE + (space - width * scale) / 2,
-      (top + footTop - high * scale) / 2,
-      width * scale,
-      high * scale
-    )
+    arrange(c, sheet.pictures, MIDDLE + 44, top + 60, space - 88, footTop - top - 120)
   }
   c.fillStyle = INK
   c.fillRect(0, footTop, WIDTH, foot)
@@ -182,8 +211,8 @@ const draw = (c: CanvasRenderingContext2D, sheet: QuoteSheet, logo: HTMLCanvasEl
   return filesEnd + 64 + foot
 }
 
-/** The quote as a picture that can be saved or printed. */
-export const drawQuote = async (sheet: QuoteSheet): Promise<Blob> => {
+/** The quote as a picture: a large one to save or print, or a light one to email. */
+export const drawQuote = async (sheet: QuoteSheet, use: 'save' | 'email' = 'save'): Promise<Blob> => {
   const fonts = [display(60), display(60, 800), text(30), text(30, 500), text(30, 600)]
   const [logo] = await Promise.all([
     loadLogo().catch(() => null),
@@ -195,13 +224,17 @@ export const drawQuote = async (sheet: QuoteSheet): Promise<Blob> => {
   if (!c) throw new Error('This browser cannot draw the quote.')
   // The first time only to find out how high it gets.
   const height = Math.max(HEIGHT, Math.ceil(draw(c, sheet, logo, HEIGHT)))
-  const scale = Math.min(2, Math.sqrt(MOST_PIXELS / (WIDTH * height)))
+  const scale = Math.min(use === 'save' ? 2 : 1.25, Math.sqrt(MOST_PIXELS / (WIDTH * height)))
   canvas.width = Math.round(WIDTH * scale)
   canvas.height = Math.round(height * scale)
   c.scale(scale, scale)
   draw(c, sheet, logo, height)
 
   return new Promise((resolve, reject) =>
-    canvas.toBlob((blob) => (blob ? resolve(blob) : reject(new Error('The quote could not be drawn.'))), 'image/png')
+    canvas.toBlob(
+      (blob) => (blob ? resolve(blob) : reject(new Error('The quote could not be drawn.'))),
+      use === 'save' ? 'image/png' : 'image/jpeg',
+      0.88
+    )
   )
 }

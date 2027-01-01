@@ -1,4 +1,4 @@
-import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
+import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
 import FileUpload, { type AnalyzedFile } from '../components/FileUpload'
 import ColorSelector from '../components/ColorSelector'
 import ManualDimensions from '../components/ManualDimensions'
@@ -13,9 +13,9 @@ import { getColorSwatch, getDefaultMaterial } from '../data/materials'
 import { calculateQuote, formatPrice, validateDimensions, BUILD_VOLUME } from '../utils/quoteCalculator'
 import { getFileExtension } from '../utils/modelParser'
 import { usePrintPlans } from '../utils/usePrintPlans'
+import { wakeServer } from '../utils/api'
 import { STANDARD_PRINT } from '../data/standardPrint'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
-import type { TakePhoto } from '../components/ModelViewer'
 import { getPaymentReturn } from '../components/PaymentReturn'
 import { AlertTriangle, ChevronDown, Ruler, Scale, Upload } from 'lucide-react'
 
@@ -75,7 +75,6 @@ const QuotePage = () => {
   const [selectedPreviewIndex, setSelectedPreviewIndex] = useState(0)
   const [manualAnalysis, setManualAnalysis] = useState<FileAnalysis | null>(null)
   const [grams, setGrams] = useState(0)
-  const photoRef = useRef<TakePhoto | null>(null)
   const [material, setMaterial] = useState<Material>(getDefaultMaterial())
   const [choices, setChoices] = useState<Choices>({
     supportEnabled: false,
@@ -218,6 +217,8 @@ const QuotePage = () => {
     const found = plans?.[index] ?? null
     return choices.infillPercentage === undefined ? found : found?.map((plan) => ({ ...plan, infillPercentage: undefined })) ?? null
   }
+
+  useEffect(wakeServer, [])
 
   // Recalculate quote when settings or scale change
   useEffect(() => {
@@ -388,6 +389,12 @@ const QuotePage = () => {
         <PaymentReturn info={paymentReturn} />
       </Suspense>
     )
+  }
+
+  const takePhotos = async () => {
+    if (inputMode !== 'file') return []
+    const { photographModels } = await import('../utils/modelPhoto')
+    return photographModels(fileQuoteBreakdown.map(({ file, color }) => ({ file, swatch: getColorSwatch(color) })))
   }
 
   const loadingPreview = <div className="h-full flex items-center justify-center bg-sheet text-sm text-faint">Loading 3D preview...</div>
@@ -561,7 +568,6 @@ const QuotePage = () => {
                     dimensions={viewerDimensions}
                     scale={inputMode === 'file' ? selectedFileScale : 1}
                     color={selectedColor}
-                    photoRef={photoRef}
                     className="h-full"
                   />
                 </Suspense>
@@ -710,7 +716,7 @@ const QuotePage = () => {
               {quote && scaledAnalysis && (
                 <QuoteSummary
                   isUpdating={isMeasuring}
-                  takePhoto={() => (files.length === 1 ? photoRef.current?.() ?? null : null)}
+                  takePhotos={takePhotos}
                   fileName={orderName}
                   uploadedFiles={inputMode === 'file' ? files : []}
                   analysis={scaledAnalysis}

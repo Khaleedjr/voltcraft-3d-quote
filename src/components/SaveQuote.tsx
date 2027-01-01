@@ -5,7 +5,7 @@ import { drawQuote, type QuoteSheet } from '../utils/quoteImage'
 
 interface SaveQuoteProps {
   /** Asked for when the button is pressed, so the picture shows the model as it is now. */
-  getSheet: () => QuoteSheet
+  getSheet: () => Promise<QuoteSheet>
   disabled?: boolean
 }
 
@@ -34,7 +34,7 @@ const SaveQuote = ({ getSheet, disabled }: SaveQuoteProps) => {
     setIsOpen(true)
     dialog.current?.showModal()
     try {
-      const sheet = getSheet()
+      const sheet = await getSheet()
       const blob = await drawQuote(sheet)
       const file = new File([blob], fileNameOf(sheet.item), { type: 'image/png' })
       setPicture({ file, url: URL.createObjectURL(file) })

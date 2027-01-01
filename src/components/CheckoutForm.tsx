@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { CustomerInfo, FileAnalysis, Material, PrintSettings, QuoteResult } from '../types'
 import { formatPrice, formatPrintTime } from '../utils/quoteCalculator'
-import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, getUploadTimeout, isAbortTimeoutError, parseApiResponse } from '../utils/api'
+import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, isAbortTimeoutError, parseApiResponse, sendForm, wakeServer } from '../utils/api'
 import { FREE_DELIVERY_THRESHOLD_NGN, PICKUP_ZONE_ID, SHIPPING_ZONES, getShippingZoneById } from '../data/shippingRates'
 import { summarizeChoice } from '../data/materials'
 import { CheckCircle, CreditCard, Loader2, Store, Truck, Wallet } from 'lucide-react'
@@ -158,6 +158,8 @@ const CheckoutForm = ({
     void verifyPaystackRedirect()
   }, [paymentReference])
 
+  useEffect(wakeServer, [])
+
   const updateField = (field: keyof CustomerInfo, value: string) => {
     setFormData((prev) => ({ ...prev, [field]: value }))
     if (errors[field]) {
@@ -225,10 +227,7 @@ const CheckoutForm = ({
       const payload = createOrderPayload()
       payload.append('callbackUrl', `${window.location.origin}${returnPath}?payment=paystack`)
 
-      const response = await fetchWithTimeout(buildApiUrl('/api/payments/paystack/initialize'), {
-        method: 'POST',
-        body: payload
-      }, getUploadTimeout(uploadedFiles))
+      const response = await sendForm(buildApiUrl('/api/payments/paystack/initialize'), payload)
 
       const { data, rawText } = await parseApiResponse(response)
 
@@ -273,10 +272,7 @@ const CheckoutForm = ({
 
       const payload = createOrderPayload()
 
-      const response = await fetchWithTimeout(buildApiUrl('/api/payments/solana/create'), {
-        method: 'POST',
-        body: payload
-      }, getUploadTimeout(uploadedFiles))
+      const response = await sendForm(buildApiUrl('/api/payments/solana/create'), payload)
 
       const { data, rawText } = await parseApiResponse(response)
 

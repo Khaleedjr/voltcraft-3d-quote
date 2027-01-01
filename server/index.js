@@ -415,6 +415,24 @@ const renderPrintRows = (settings, analysis) =>
     .map(([label, value]) => `<tr><td style="padding: 6px 0;"><strong>${label}:</strong></td><td>${escapeHtml(value)}</td></tr>`)
     .join('')
 
+/** Where the site keeps the picture of this quote, or null when there is none, so an email never shows a broken one. */
+const findQuotePicture = async (name) => {
+  if (!/^[0-9a-f-]{36}\.jpg$/.test(name ?? '')) return null
+  const url = `${process.env.STORE_URL || 'https://quote.voltcraft.org.ng'}/api/quote-pictures/${name}`
+  const isThere = await fetch(url, { method: 'HEAD', signal: AbortSignal.timeout(10000) }).then(
+    (response) => response.ok && response.headers.get('content-type') === 'image/jpeg',
+    () => false
+  )
+  return isThere ? url : null
+}
+
+const renderPictureHtml = (url, { fileName, total, referenceNumber }) => `
+  <div style="font-family: Arial, sans-serif;">
+    <a href="${url}"><img src="${url}" width="600" alt="${escapeHtml(`Voltcraft quote for ${fileName}: ${formatPrice(total)}`)}" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0;"></a>
+    <p style="font-size: 14px;">Reference: ${referenceNumber}</p>
+  </div>
+`
+
 const renderEstimateHtml = ({
   customerName,
   fileName,
@@ -688,7 +706,9 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
   try {
     const { from, adminRecipient } = getMailConfig()
     const { attachments, omitted } = fitAttachments(buildAttachments(getUploadedFiles(req)))
+    const url = await findQuotePicture(req.body.picture)
     const referenceNumber = `VC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 6).toUpperCase()}`
+    const picture = url && renderPictureHtml(url, { fileName, total: Number(quote.totalCost), referenceNumber })
 
     await sendEmailMessages([
       {
@@ -696,7 +716,7 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
         to: recipientEmail,
         subject: `Your Voltcraft Quote Estimate (${referenceNumber})`,
         attachments,
-        html: renderEstimateHtml({
+        html: picture ?? renderEstimateHtml({
           customerName: 'there',
           fileName,
           materialName,
@@ -717,7 +737,7 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
         html: `
           <p>An estimate was sent to <strong>${recipientEmail}</strong>.</p>
           ${renderOmittedFilesHtml(omitted, 'The customer still has these files. Ask for them if they place an order.')}
-          ${renderEstimateHtml({
+          ${picture ?? renderEstimateHtml({
             customerName: 'there',
             fileName,
             materialName,

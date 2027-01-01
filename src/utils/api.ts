@@ -97,10 +97,42 @@ export const fetchWithTimeout = async (
   }
 }
 
-// Allow for a slow connection (about 1 Mbit/s) when model files are attached.
-export const getUploadTimeout = (files: File[]): number => {
-  const megabytes = files.reduce((sum, file) => sum + file.size, 0) / (1024 * 1024)
-  return Math.round(30000 + megabytes * 8000)
+const PATIENCE_MS = 90000
+
+/**
+ * Sends a form that may carry model files. On a slow connection a few megabytes take minutes,
+ * so there is no limit on the whole: it only gives up when nothing has moved for a while.
+ */
+export const sendForm = (url: string, form: FormData | Blob): Promise<Response> =>
+  new Promise((resolve, reject) => {
+    const request = new XMLHttpRequest()
+    let timer = 0
+    const keepWaiting = () => {
+      window.clearTimeout(timer)
+      timer = window.setTimeout(() => request.abort(), PATIENCE_MS)
+    }
+
+    request.upload.onprogress = keepWaiting
+    request.onload = () => resolve(new Response(request.responseText || null, { status: request.status }))
+    request.onerror = () => reject(new Error('The connection dropped. Please check your internet and try again.'))
+    request.onabort = () => reject(new DOMException('Timed out', 'AbortError'))
+    request.onloadend = () => window.clearTimeout(timer)
+
+    request.open('POST', url)
+    request.send(form)
+    keepWaiting()
+  })
+
+/** Puts the picture of a quote online, so an email can show it, and gives its name there. */
+export const sendPicture = async (picture: Blob): Promise<string | null> => {
+  const response = await sendForm('/api/quote-pictures', picture)
+  const { data } = await parseApiResponse(response)
+  return response.ok && typeof data?.name === 'string' ? data.name : null
+}
+
+/** The server sleeps when nobody uses it and needs up to a minute to get up, so call it before it is needed. */
+export const wakeServer = (): void => {
+  void fetch(buildApiUrl('/api/health')).catch(() => {})
 }
 
 export const isAbortTimeoutError = (error: unknown): boolean => {

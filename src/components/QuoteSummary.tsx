@@ -5,7 +5,8 @@ import { summarizeChoice } from '../data/materials'
 import { STANDARD_PRINT } from '../data/standardPrint'
 import { formatPrice, formatPrintTime } from '../utils/quoteCalculator'
 import { whatsappLink } from '../utils/contact'
-import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, getUploadTimeout, isAbortTimeoutError, parseApiResponse } from '../utils/api'
+import { drawQuote, type QuoteSheet } from '../utils/quoteImage'
+import { buildApiUrl, getApiErrorMessage, isAbortTimeoutError, parseApiResponse, sendForm, sendPicture } from '../utils/api'
 import { Clock, Scale, Ruler, Layers, MessageCircle, Mail } from 'lucide-react'
 import SaveQuote from './SaveQuote'
 
@@ -15,7 +16,7 @@ interface QuoteSummaryProps {
   /** A setting was changed and the new price is not there yet. */
   isUpdating?: boolean
   /** A picture of the model for the saved quote. */
-  takePhoto?: () => HTMLCanvasElement | null
+  takePhotos?: () => Promise<HTMLCanvasElement[][]>
   fileName: string
   uploadedFiles?: File[]
   analysis: FileAnalysis
@@ -30,7 +31,7 @@ interface QuoteSummaryProps {
   }>
 }
 
-const QuoteSummary = ({ action, isUpdating = false, takePhoto, fileName, uploadedFiles = [], analysis, material, settings, quote, fileBreakdown = [] }: QuoteSummaryProps) => {
+const QuoteSummary = ({ action, isUpdating = false, takePhotos, fileName, uploadedFiles = [], analysis, material, settings, quote, fileBreakdown = [] }: QuoteSummaryProps) => {
   const plateCount = analysis.plates?.filter((plate) => !plate.offPlate).length ?? 0
   const dimensionsLabel =
     fileBreakdown.length > 1 ? 'Largest dimensions' : (analysis.plates?.length ?? 0) > 1 ? 'Largest plate' : 'Dimensions'
@@ -66,16 +67,25 @@ const QuoteSummary = ({ action, isUpdating = false, takePhoto, fileName, uploade
     { label: 'Print time', value: formatPrintTime(quote.printTime) }
   ]
 
-  const getSheet = () => ({
-    item: fileName.replace(/\.(stl|obj|3mf)$/i, ''),
-    total: formatPrice(quote.totalCost),
-    totalNote: 'Includes material and printing service',
-    rows: details,
-    files: fileBreakdown.length > 1
-      ? fileBreakdown.map((item) => ({ name: item.fileName, note: filesNote(item), price: formatPrice(item.quote.totalCost) }))
-      : [],
-    picture: takePhoto?.() ?? null
-  })
+  const getSheet = async (): Promise<QuoteSheet> => {
+    // For every file, its build plates. Without them the quote is still complete.
+    const photos = (await takePhotos?.().catch(() => [])) ?? []
+    return {
+      item: fileName.replace(/\.(stl|obj|3mf)$/i, ''),
+      total: formatPrice(quote.totalCost),
+      totalNote: 'Includes material and printing service',
+      rows: details,
+      files: fileBreakdown.length > 1
+        ? fileBreakdown.map((item, index) => ({
+            name: item.fileName,
+            note: filesNote(item),
+            price: formatPrice(item.quote.totalCost),
+            pictures: photos[index] ?? []
+          }))
+        : [],
+      pictures: fileBreakdown.length > 1 ? [] : photos[0] ?? []
+    }
+  }
 
   const [estimateEmail, setEstimateEmail] = useState('')
   const [isSendingEstimate, setIsSendingEstimate] = useState(false)
@@ -156,14 +166,15 @@ Please confirm next steps. Thank you.
       payload.append('analysis', JSON.stringify(analysis))
       payload.append('quote', JSON.stringify(quote))
 
-      for (const uploadedFile of uploadedFiles) {
-        payload.append('modelFiles', uploadedFile, uploadedFile.name)
-      }
+      // The quote as a picture. If that does not work, the email has it in words.
+      const picture = await getSheet()
+        .then((sheet) => drawQuote(sheet, 'email'))
+        .then(sendPicture)
+        .catch(() => null)
+      if (picture) payload.append('picture', picture)
 
-      const response = await fetchWithTimeout(buildApiUrl('/api/send-estimate'), {
-        method: 'POST',
-        body: payload
-      }, getUploadTimeout(uploadedFiles))
+      // The model files stay here: the customer has them already, and uploading them made this fail on slow connections.
+      const response = await sendForm(buildApiUrl('/api/send-estimate'), payload)
 
       const { data, rawText } = await parseApiResponse(response)
 
