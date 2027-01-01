@@ -191,10 +191,11 @@ const sendEmailMessages = async (messages) => {
   if (brevoConfig) {
     await Promise.all(messages.map(async (message) => {
       const payload = {
-        sender: { email: message.from },
+        sender: { name: 'Voltcraft', email: message.from },
         to: [{ email: message.to }],
         subject: message.subject,
-        htmlContent: message.html
+        htmlContent: message.html,
+        textContent: toPlainText(message.html)
       }
 
       if (Array.isArray(message.attachments) && message.attachments.length > 0) {
@@ -227,10 +228,11 @@ const sendEmailMessages = async (messages) => {
 
   await Promise.all(messages.map((message) => {
     return transporter.sendMail({
-      from: message.from,
+      from: { name: 'Voltcraft', address: message.from },
       to: message.to,
       subject: message.subject,
       html: message.html,
+      text: toPlainText(message.html),
       attachments: message.attachments
     })
   }))
@@ -426,12 +428,25 @@ const findQuotePicture = async (name) => {
   return isThere ? url : null
 }
 
-const renderPictureHtml = (url, { fileName, total, referenceNumber }) => `
-  <div style="font-family: Arial, sans-serif;">
-    <a href="${url}"><img src="${url}" width="600" alt="${escapeHtml(`Voltcraft quote for ${fileName}: ${formatPrice(total)}`)}" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0;"></a>
-    <p style="font-size: 14px;">Reference: ${referenceNumber}</p>
+/** A mail with only a picture ends up in spam, so the quote is also there in a few words. */
+const renderPictureHtml = (url, { fileName, materialName, quote, referenceNumber }) => {
+  const words = `Your Voltcraft quote for ${fileName}: ${formatPrice(Number(quote.totalCost))} for ${quote.weight}g of ${materialName}.`
+  return `
+  <div style="font-family: Arial, sans-serif; font-size: 14px; line-height: 1.5;">
+    <p>${escapeHtml(words)}</p>
+    <img src="${url}" width="600" alt="${escapeHtml(words)}" style="display: block; width: 100%; max-width: 600px; height: auto; border: 0;">
+    <p>Reference: ${referenceNumber}</p>
   </div>
 `
+}
+
+/** The same mail without any layout, for mail apps and spam filters that read only words. */
+const toPlainText = (html) => html
+  .replace(/<\/(p|h\d|tr|div)>/g, '\n')
+  .replace(/<\/td>/g, ' ')
+  .replace(/<[^>]+>/g, '')
+  .replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&')
+  .split('\n').map((line) => line.replace(/\s+/g, ' ').trim()).filter(Boolean).join('\n')
 
 const renderEstimateHtml = ({
   customerName,
@@ -708,7 +723,7 @@ app.post('/api/send-estimate', quoteUploadMiddleware, async (req, res) => {
     const { attachments, omitted } = fitAttachments(buildAttachments(getUploadedFiles(req)))
     const url = await findQuotePicture(req.body.picture)
     const referenceNumber = `VC-${new Date().toISOString().slice(0, 10).replace(/-/g, '')}-${randomUUID().slice(0, 6).toUpperCase()}`
-    const picture = url && renderPictureHtml(url, { fileName, total: Number(quote.totalCost), referenceNumber })
+    const picture = url && renderPictureHtml(url, { fileName, materialName, quote, referenceNumber })
 
     await sendEmailMessages([
       {
