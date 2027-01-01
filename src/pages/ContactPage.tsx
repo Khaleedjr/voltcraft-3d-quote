@@ -1,8 +1,9 @@
 import { useState } from 'react'
 import { CheckCircle, Loader2, Plus } from 'lucide-react'
+import { CONTACT_EMAIL } from '../utils/contact'
 
 const contactInfo = [
-  { label: 'Email', value: 'info@voltcraft.org.ng', href: 'mailto:info@voltcraft.org.ng' },
+  { label: 'Email', value: CONTACT_EMAIL, href: `mailto:${CONTACT_EMAIL}` },
   { label: 'Phone', value: '+234 903 622 5266', href: 'tel:+2349036225266' },
   { label: 'Website', value: 'voltcraft.org.ng', href: 'https://voltcraft.org.ng' },
   { label: 'Location', value: 'Nigeria' }
@@ -88,11 +89,11 @@ const ContactPage = () => {
           <p className="mt-5 lg:mt-8 text-lg lg:text-xl text-muted max-w-[52ch]">
             Have questions about our 3D printing services? We&apos;re here to help. Reach out and we&apos;ll get back to you as soon as possible.
           </p>
-          <dl className="mt-10 lg:mt-16 grid sm:grid-cols-2 gap-x-10 gap-y-7 lg:gap-y-10">
+          <dl className="mt-10 lg:mt-16 grid lg:grid-cols-2 gap-x-10 gap-y-7 lg:gap-y-10">
             {contactInfo.map(({ label, value, href }) => (
               <div key={label} className="min-w-0">
                 <dt className="text-muted">{label}</dt>
-                <dd className="mt-1 font-display font-extrabold leading-none text-[clamp(2rem,9.6vw,3rem)] lg:text-[clamp(2.75rem,4.4vw,5rem)] break-words">
+                <dd className="mt-1 font-display font-extrabold leading-none text-[clamp(1.5rem,8.2vw,3rem)] lg:text-[clamp(2.5rem,3.9vw,4.25rem)] break-words">
                   {href ? (
                     <a href={href} className="underline-offset-8 decoration-4 hover:underline">
                       {value}

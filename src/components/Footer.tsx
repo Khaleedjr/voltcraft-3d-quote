@@ -1,4 +1,5 @@
 import { Link } from 'react-router-dom'
+import { CONTACT_EMAIL } from '../utils/contact'
 
 const COLUMNS = [
   {
@@ -50,8 +51,8 @@ export default function Footer() {
 
           <div className="col-span-2 lg:col-span-1">
             <h2 className="display-3 mb-3">Contact</h2>
-            <a href="mailto:info@voltcraft.org.ng" className={link}>
-              info@voltcraft.org.ng
+            <a href={`mailto:${CONTACT_EMAIL}`} className={link}>
+              {CONTACT_EMAIL}
             </a>
             <a href="tel:+2349036225266" className={link}>
               +234 903 622 5266

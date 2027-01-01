@@ -65,7 +65,7 @@ SMTP_SECURE=false
 SMTP_USER=
 SMTP_PASS=
 FROM_EMAIL=quotes@voltcraft.org.ng
-ADMIN_EMAIL=info@voltcraft.org.ng
+ADMIN_EMAIL=voltcraftrobotics@gmail.com
 ```
 
 Without SMTP configuration, quote submission and estimate email actions will fail.
@@ -93,7 +93,7 @@ SMTP_SECURE=false
 SMTP_USER=your_gmail_address@gmail.com
 SMTP_PASS=your_16_char_gmail_app_password
 FROM_EMAIL=your_gmail_address@gmail.com
-ADMIN_EMAIL=info@voltcraft.org.ng
+ADMIN_EMAIL=voltcraftrobotics@gmail.com
 ```
 
 How to get the Gmail app password:
@@ -214,6 +214,6 @@ This site can be deployed to any static hosting service:
 ## Contact
 
 - Website: [voltcraft.org.ng](https://voltcraft.org.ng)
-- Email: info@voltcraft.org.ng
+- Email: voltcraftrobotics@gmail.com
 
 
