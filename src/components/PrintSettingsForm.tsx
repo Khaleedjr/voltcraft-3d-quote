@@ -1,10 +1,12 @@
 import { motion } from 'framer-motion'
 import { PrintSettings } from '../types'
+import { STANDARD_PRINT } from '../data/standardPrint'
 import { Layers, Grid3X3, Combine, Hash, Shield } from 'lucide-react'
 
 interface PrintSettingsFormProps {
-  settings: PrintSettings
-  onSettingsChange: (settings: PrintSettings) => void
+  /** Without a layer height, infill or wall count, the files differ in it and nothing was chosen yet. */
+  settings: Partial<PrintSettings> & Pick<PrintSettings, 'quantity' | 'supportEnabled'>
+  onSettingsChange: (changes: Partial<PrintSettings>) => void
 }
 
 const layerHeightOptions = [
@@ -33,7 +35,7 @@ const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProp
     key: K,
     value: PrintSettings[K]
   ) => {
-    onSettingsChange({ ...settings, [key]: value })
+    onSettingsChange({ [key]: value })
   }
 
   return (
@@ -84,13 +86,15 @@ const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProp
             min="5"
             max="100"
             step="5"
-            value={settings.infillPercentage}
+            value={settings.infillPercentage ?? STANDARD_PRINT.infillPercentage}
             onChange={(e) => updateSetting('infillPercentage', parseInt(e.target.value))}
             className="range"
           />
           <div className="flex justify-between text-sm text-faint mt-1">
             <span>5%</span>
-            <span className="text-live font-medium">{settings.infillPercentage}%</span>
+            <span className="text-live font-medium">
+              {settings.infillPercentage === undefined ? 'As in your files' : `${settings.infillPercentage}%`}
+            </span>
             <span>100%</span>
           </div>
         </div>
@@ -104,7 +108,7 @@ const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProp
         </label>
         <div className="flex gap-3">
           {wallOptions.map((option) => {
-            const isSelected = (settings.wallCount || 2) === option.value
+            const isSelected = settings.wallCount === option.value
             return (
               <motion.button
                 key={option.value}
@@ -134,7 +138,7 @@ const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProp
           >
             <div className="font-semibold text-lg">Automatic</div>
             <div className="text-sm text-muted mt-1">
-              Added only if your model has overhangs
+              Added only if your model needs it
             </div>
           </motion.button>
 
@@ -144,7 +148,7 @@ const PrintSettingsForm = ({ settings, onSettingsChange }: PrintSettingsFormProp
           >
             <div className="font-semibold text-lg">Always Add Support</div>
             <div className="text-sm text-muted mt-1">
-              Force support even if none is detected
+              Under small overhangs as well
             </div>
           </motion.button>
         </div>

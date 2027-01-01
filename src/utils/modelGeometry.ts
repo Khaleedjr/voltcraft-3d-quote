@@ -4,7 +4,9 @@
 // Worker so that big uploads never freeze the page.
 
 import { unzipSync } from 'fflate'
-import type { FileAnalysis, PlateSummary } from '../types'
+import type { FileAnalysis, PlateSummary, ProjectSettings } from '../types'
+import { STANDARD_PRINT } from '../data/standardPrint'
+import { sliceBodies, type PrintPlan } from './slicer'
 
 export type SupportedModelFormat = 'stl' | 'obj' | '3mf'
 
@@ -24,6 +26,7 @@ export type Affine = number[]
 export interface ModelPart {
   mesh: number
   transform: Affine
+  saved?: ProjectSettings // how its 3MF says it is printed
 }
 
 /** Parts that print together on one build plate. */
@@ -659,14 +662,16 @@ const parseModelXml = (source: Uint8Array): ThreeMFDoc => {
   return doc
 }
 
-interface ProjectSettings {
+interface ProjectLayout {
   /** `${objectId}:${componentObjectId}` of modifiers, blockers and cut-outs. */
   helpers: Set<string>
   plates: Array<{ id: number; name: string; instances: Set<string> }>
+  /** Print settings that were changed for one object only, by object id. */
+  objects: Map<number, Map<string, string>>
 }
 
-const parseProjectSettings = (bytes: Uint8Array | undefined): ProjectSettings => {
-  const settings: ProjectSettings = { helpers: new Set(), plates: [] }
+const parseProjectLayout = (bytes: Uint8Array | undefined): ProjectLayout => {
+  const settings: ProjectLayout = { helpers: new Set(), plates: [], objects: new Map() }
   if (!bytes) return settings
   const xml = decoder.decode(bytes)
 
@@ -674,6 +679,8 @@ const parseProjectSettings = (bytes: Uint8Array | undefined): ProjectSettings =>
     for (const [, partId, subtype] of body.matchAll(/<part id="(\d+)" subtype="([^"]+)"/g)) {
       if (subtype !== 'normal_part') settings.helpers.add(`${objectId}:${partId}`)
     }
+    const own = body.replace(/<part\b[\s\S]*?<\/part>/g, '').matchAll(/<metadata key="([^"]+)" value="([^"]*)"/g)
+    settings.objects.set(Number(objectId), new Map(Array.from(own, ([, key, value]) => [key, value])))
   }
 
   const read = (body: string, key: string): string | undefined =>
@@ -692,6 +699,41 @@ const parseProjectSettings = (bytes: Uint8Array | undefined): ProjectSettings =>
   }
 
   return settings
+}
+
+const within = (value: number, min: number, max: number): number | undefined =>
+  value >= min && value <= max ? value : undefined
+
+/** What a Bambu Studio or Orca project says about one object: its own settings first, then those of the project. */
+const readSavedSettings = (project: Record<string, unknown>, own?: Map<string, string>): ProjectSettings => {
+  const read = (key: string): number => parseFloat(String(own?.get(key) ?? [project[key]].flat()[0]))
+  // We print with a 0.4 mm nozzle. Settings for another one say nothing about our print.
+  if (project.nozzle_diameter !== undefined && read('nozzle_diameter') !== 0.4) return {}
+
+  const layerHeight = within(read('layer_height'), 0.08, 0.28)
+  // As many solid layers as asked for, and more where those are too thin together.
+  const solidLayers = (side: string): number =>
+    Math.max(
+      read(`${side}_shell_layers`),
+      Math.ceil((read(`${side}_shell_thickness`) || 0) / (layerHeight ?? STANDARD_PRINT.layerHeight) - 0.01)
+    )
+  const shells = { top: solidLayers('top'), bottom: solidLayers('bottom') }
+  const supports = read('enable_support')
+  return {
+    layerHeight,
+    infillPercentage: within(read('sparse_infill_density'), 0, 100),
+    wallCount: within(read('wall_loops'), 1, 10),
+    shells: shells.top >= 0 && shells.bottom >= 0 ? shells : undefined,
+    supports: Number.isNaN(supports) ? undefined : supports === 1
+  }
+}
+
+const parseProjectProfile = (bytes: Uint8Array | undefined): Record<string, unknown> => {
+  try {
+    return bytes ? (JSON.parse(decoder.decode(bytes)) as Record<string, unknown>) : {}
+  } catch {
+    return {}
+  }
 }
 
 interface PlateDraft {
@@ -743,7 +785,9 @@ const parseThreeMF = (bytes: Uint8Array): { meshes: ModelMesh[]; plates: PlateDr
   if (!root) throw new ModelFileError(noGeometry)
 
   const settingsName = names.find((name) => /^Metadata\/model_settings\.config$/i.test(name))
-  const settings = parseProjectSettings(settingsName ? extract(settingsName) : undefined)
+  const settings = parseProjectLayout(settingsName ? extract(settingsName) : undefined)
+  const profileName = names.find((name) => /^Metadata\/project_settings\.config$/i.test(name))
+  const profile = parseProjectProfile(profileName ? extract(profileName) : undefined)
 
   const meshes: ModelMesh[] = []
   const meshIds = new Map<ModelMesh, number>()
@@ -808,6 +852,8 @@ const parseThreeMF = (bytes: Uint8Array): { meshes: ModelMesh[]; plates: PlateDr
       parts
     )
     if (parts.length === 0) continue
+    const saved = readSavedSettings(profile, settings.objects.get(item.objectId))
+    for (const part of parts) part.saved = saved
     const key = instanceKeys.get(item)
     const plate = settings.plates.findIndex((p) => key !== undefined && p.instances.has(key))
     byPlate.set(plate, [...(byPlate.get(plate) ?? []), ...parts])
@@ -1010,8 +1056,53 @@ const measureOverhangs = (placed: ModelMesh[], min: number[], max: number[]): Ov
 }
 
 // ---------------------------------------------------------------------------
-// Entry point
+// Entry points
 // ---------------------------------------------------------------------------
+
+/** What has to be cut into layers: the same meshes and parts as in a ParsedModel. */
+export interface SliceJob {
+  meshes: ModelMesh[]
+  plates: Array<{ parts: ModelPart[] }>
+  /** What the customer chose. Anything else is printed as the file says, or in the standard way. */
+  settings: { layerHeight?: number; walls?: number; scale?: number }
+}
+
+/** The plastic for the objects on one plate that are printed with the same settings. */
+export interface PlatePlan extends PrintPlan {
+  infillPercentage?: number // as the file says
+  supports?: boolean // as the file says
+  sharesPlate: boolean // it is printed together with the plan before it
+}
+
+/** How much plastic each build plate takes. */
+export const slicePlates = ({ meshes, plates, settings: { scale, ...chosen } }: SliceJob): PlatePlan[] =>
+  plates.flatMap(({ parts }) => {
+    const groups = new Map<string, ModelPart[]>()
+    for (const part of parts) {
+      const key = JSON.stringify(part.saved ?? {})
+      groups.set(key, [...(groups.get(key) ?? []), part])
+    }
+    return Array.from(groups.values(), (group): Omit<PlatePlan, 'sharesPlate'> => {
+      const { layerHeight, wallCount, shells, infillPercentage, supports } = group[0].saved ?? {}
+      const height = chosen.layerHeight ?? layerHeight ?? STANDARD_PRINT.layerHeight
+      const plan = sliceBodies(
+        group.map(({ mesh, transform }) => ({
+          positions: applyTransform(meshes[mesh].positions, transform),
+          indices: meshes[mesh].indices
+        })),
+        {
+          layerHeight: height,
+          walls: chosen.walls ?? wallCount ?? STANDARD_PRINT.wallCount,
+          scale,
+          // The number of solid layers belongs to the layer height it was saved with.
+          shells: height === (layerHeight ?? STANDARD_PRINT.layerHeight) ? shells : undefined
+        }
+      )
+      return { ...plan, infillPercentage, supports }
+    })
+      .sort((a, b) => b.layerSolid.length - a.layerSolid.length)
+      .map((plan, index) => ({ ...plan, sharesPlate: index > 0 }))
+  })
 
 const MIN_VOLUME = 0.0005 // cm³ — about half a milligram of plastic
 
@@ -1083,6 +1174,9 @@ export const parseModelBuffer = (format: SupportedModelFormat, buffer: ArrayBuff
   }
 
   const supportVolume = (overhangs.column * SUPPORT_DENSITY) / 1000 // cm³
+  const saved = new Map<string, ProjectSettings>()
+  for (const { parts } of plates) for (const part of parts) if (part.saved) saved.set(JSON.stringify(part.saved), part.saved)
+  const supports = Array.from(saved.values(), (settings) => settings.supports).filter((value) => value !== undefined)
 
   return {
     meshes,
@@ -1091,7 +1185,10 @@ export const parseModelBuffer = (format: SupportedModelFormat, buffer: ArrayBuff
       volume: round2(totalVolume / 1000),
       surfaceArea: round2(totalArea / 100), // mm² -> cm²
       supportVolume: round2(supportVolume),
-      needsSupport: supportVolume > MIN_SUPPORT_VOLUME && overhangs.area > MIN_OVERHANG_AREA,
+      // A project says itself whether it is printed with supports.
+      needsSupport: supports.length > 0
+        ? supports.includes(true)
+        : supportVolume > MIN_SUPPORT_VOLUME && overhangs.area > MIN_OVERHANG_AREA,
       // Each plate is printed on its own, so what has to fit the printer is the
       // largest plate, not the distance between plates in the project.
       dimensions: {
@@ -1109,6 +1206,7 @@ export const parseModelBuffer = (format: SupportedModelFormat, buffer: ArrayBuff
         dimensions
       })),
       format,
+      saved: Array.from(saved.values()),
       isValid: true,
       errors: []
     }

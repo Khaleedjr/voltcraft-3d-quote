@@ -1,25 +1,30 @@
-import { Suspense, useState, useEffect, useCallback, useMemo } from 'react'
+import { Suspense, useState, useEffect, useCallback, useMemo, useRef } from 'react'
 import FileUpload, { type AnalyzedFile } from '../components/FileUpload'
 import ColorSelector from '../components/ColorSelector'
 import ManualDimensions from '../components/ManualDimensions'
+import WeightEntry from '../components/WeightEntry'
+import QuantityPicker from '../components/QuantityPicker'
 import MaterialSelector from '../components/MaterialSelector'
 import PrintSettingsForm from '../components/PrintSettingsForm'
 import ActionBar from '../components/ActionBar'
 import QuoteSummary from '../components/QuoteSummary'
 import { Material, PrintSettings, FileAnalysis, QuoteResult } from '../types'
-import { getDefaultMaterial } from '../data/materials'
+import { getColorSwatch, getDefaultMaterial } from '../data/materials'
 import { calculateQuote, formatPrice, validateDimensions, BUILD_VOLUME } from '../utils/quoteCalculator'
 import { getFileExtension } from '../utils/modelParser'
+import { usePrintPlans } from '../utils/usePrintPlans'
+import { STANDARD_PRINT } from '../data/standardPrint'
 import { lazyWithRetry } from '../utils/lazyWithRetry'
+import type { TakePhoto } from '../components/ModelViewer'
 import { getPaymentReturn } from '../components/PaymentReturn'
-import { AlertTriangle, ChevronDown, Ruler, Upload } from 'lucide-react'
+import { AlertTriangle, ChevronDown, Ruler, Scale, Upload } from 'lucide-react'
 
 const ModelViewer = lazyWithRetry(() => import('../components/ModelViewer'))
 const CheckoutForm = lazyWithRetry(() => import('../components/CheckoutForm'))
 const PaymentReturn = lazyWithRetry(() => import('../components/PaymentReturn'))
 
 type Step = 'upload' | 'configure' | 'order'
-type InputMode = 'file' | 'manual'
+type InputMode = 'file' | 'manual' | 'weight'
 
 interface FileQuoteBreakdownItem {
   file: File
@@ -41,6 +46,20 @@ const matchColor = (material: Material, color: string): string =>
 
 const round2 = (value: number): number => Math.round(value * 100) / 100
 
+/** How to print. The customer may leave these to the files, which can each have been saved with their own. */
+type PrintChoice = 'layerHeight' | 'infillPercentage' | 'wallCount'
+type Choices = Omit<PrintSettings, PrintChoice> & Partial<Pick<PrintSettings, PrintChoice>>
+const LEFT_TO_THE_FILES = { layerHeight: undefined, infillPercentage: undefined, wallCount: undefined }
+
+/** Everything the objects in a file say about one setting, from low to high. */
+const savedIn = (analysis: FileAnalysis | undefined, choice: PrintChoice): number[] => {
+  const saved = analysis?.saved?.length ? analysis.saved : [{}]
+  return Array.from(new Set(saved.map((settings) => settings[choice] ?? STANDARD_PRINT[choice]))).sort((a, b) => a - b)
+}
+
+const span = (values: number[], unit = ''): string =>
+  values.length > 1 ? `${values[0]}${unit} to ${values[values.length - 1]}${unit}` : `${values[0]}${unit}`
+
 // Small parts would otherwise show as "0 cm³"
 const formatVolume = (value: number): number => (value < 10 ? round2(value) : Math.round(value))
 
@@ -55,14 +74,13 @@ const QuotePage = () => {
   const [fileQuoteBreakdown, setFileQuoteBreakdown] = useState<FileQuoteBreakdownItem[]>([])
   const [selectedPreviewIndex, setSelectedPreviewIndex] = useState(0)
   const [manualAnalysis, setManualAnalysis] = useState<FileAnalysis | null>(null)
+  const [grams, setGrams] = useState(0)
+  const photoRef = useRef<TakePhoto | null>(null)
   const [material, setMaterial] = useState<Material>(getDefaultMaterial())
-  const [settings, setSettings] = useState<PrintSettings>({
-    layerHeight: 0.2,
-    infillPercentage: 20,
+  const [choices, setChoices] = useState<Choices>({
     supportEnabled: false,
     quantity: 1,
-    color: getDefaultMaterial().colors[0],
-    wallCount: 2
+    color: getDefaultMaterial().colors[0]
   })
   const [quote, setQuote] = useState<QuoteResult | null>(null)
   const [isAnalyzing, setIsAnalyzing] = useState(false)
@@ -71,7 +89,35 @@ const QuotePage = () => {
   const [modelScale, setModelScale] = useState(1.0) // 1.0 = 100% of original size
 
   const files = useMemo(() => fileAnalyses.map((entry) => entry.file), [fileAnalyses])
-  const activeAnalysis = inputMode === 'file' ? fileAnalyses[0]?.analysis ?? null : manualAnalysis
+  const weightAnalysis = useMemo<FileAnalysis | null>(
+    () =>
+      grams > 0
+        ? {
+            givenWeight: grams,
+            volume: round2(grams / material.density),
+            dimensions: { x: 0, y: 0, z: 0 },
+            triangleCount: 0,
+            isValid: true,
+            errors: []
+          }
+        : null,
+    [grams, material]
+  )
+  const activeAnalysis = { file: fileAnalyses[0]?.analysis ?? null, manual: manualAnalysis, weight: weightAnalysis }[inputMode]
+
+  // What each setting is now: the customer's choice, or else what the files say.
+  const analyses = inputMode === 'file' ? fileAnalyses.map((entry) => entry.analysis) : []
+  const valuesOf = (choice: PrintChoice, analysis?: FileAnalysis): number[] => {
+    const chosen = choices[choice]
+    if (chosen !== undefined) return [chosen]
+    return Array.from(new Set((analysis ? [analysis] : analyses.length > 0 ? analyses : [undefined]).flatMap((one) => savedIn(one, choice)))).sort((x, y) => x - y)
+  }
+  const settingsFor = (analysis?: FileAnalysis): PrintSettings => ({
+    ...choices,
+    layerHeight: valuesOf('layerHeight', analysis)[0],
+    infillPercentage: valuesOf('infillPercentage', analysis)[0],
+    wallCount: valuesOf('wallCount', analysis)[0]
+  })
 
   // Calculate max scale that fits printer
   const getMaxScale = (baseAnalysis: FileAnalysis | null): number => {
@@ -158,14 +204,34 @@ const QuotePage = () => {
     return getScaledAnalysis(activeAnalysis, modelScale)
   }, [inputMode, fileAnalyses, fileConfigs, activeAnalysis, modelScale])
 
+  const pieces = {
+    file: fileAnalyses.map(({ file, analysis }, index) => ({
+      file,
+      size: analysis.dimensions,
+      scale: fileConfigs[index]?.scale ?? 1
+    })),
+    manual: manualAnalysis ? [{ file: null, size: manualAnalysis.dimensions, scale: modelScale }] : [],
+    weight: []
+  }[inputMode]
+  const { plans, isMeasuring } = usePrintPlans(pieces, choices.layerHeight, choices.wallCount)
+  const plansFor = (index: number) => {
+    const found = plans?.[index] ?? null
+    return choices.infillPercentage === undefined ? found : found?.map((plan) => ({ ...plan, infillPercentage: undefined })) ?? null
+  }
+
   // Recalculate quote when settings or scale change
   useEffect(() => {
-    if (scaledAnalysis && scaledAnalysis.isValid) {
+    if (scaledAnalysis && scaledAnalysis.isValid && isMeasuring && !plans) {
+      // No price before the weight is known: a first guess would change a moment later.
+      setFileQuoteBreakdown([])
+      setQuote(null)
+      setDimensionWarning(!validateDimensions(scaledAnalysis.dimensions))
+    } else if (scaledAnalysis && scaledAnalysis.isValid) {
       if (inputMode === 'file' && fileAnalyses.length > 0) {
         const breakdown = fileAnalyses.map(({ file, analysis: singleAnalysis }, index) => {
           const fileConfig = fileConfigs[index] || { scale: 1, material, color: material.colors[0] }
           const scaledSingleAnalysis = getScaledAnalysis(singleAnalysis, fileConfig.scale) as FileAnalysis
-          const singleQuote = calculateQuote(scaledSingleAnalysis, fileConfig.material, settings)
+          const singleQuote = calculateQuote(scaledSingleAnalysis, fileConfig.material, settingsFor(singleAnalysis), plansFor(index))
           return {
             file,
             analysis: scaledSingleAnalysis,
@@ -192,7 +258,7 @@ const QuotePage = () => {
           breakdown.some((entry) => !validateDimensions(entry.analysis.dimensions))
         )
       } else {
-        const newQuote = calculateQuote(scaledAnalysis, material, settings)
+        const newQuote = calculateQuote(scaledAnalysis, material, settingsFor(), plansFor(0))
         setFileQuoteBreakdown([])
         setQuote(newQuote)
         setDimensionWarning(!validateDimensions(scaledAnalysis.dimensions))
@@ -202,7 +268,7 @@ const QuotePage = () => {
       setQuote(null)
       setDimensionWarning(false)
     }
-  }, [scaledAnalysis, material, settings, inputMode, modelScale, fileAnalyses, fileConfigs])
+  }, [scaledAnalysis, material, choices, inputMode, modelScale, fileAnalyses, fileConfigs, plans, isMeasuring])
 
   const handleFilesAnalyzed = useCallback((entries: AnalyzedFile[]) => {
     const defaultMaterial = getDefaultMaterial()
@@ -214,6 +280,8 @@ const QuotePage = () => {
     )
     setSelectedPreviewIndex(0)
     setInputMode('file')
+    // A 3MF from a slicer brings its own print settings. Any other file is printed in the standard way.
+    setChoices((prev) => ({ ...prev, ...LEFT_TO_THE_FILES }))
     // Stay on upload step to show 3D preview first - user clicks to continue
   }, [])
 
@@ -239,6 +307,7 @@ const QuotePage = () => {
     setFileConfigs({})
     setFileQuoteBreakdown([])
     setManualAnalysis(null)
+    setGrams(0)
     setQuote(null)
     setCurrentStep('upload')
     setModelScale(1.0)
@@ -253,8 +322,8 @@ const QuotePage = () => {
     ? (fileConfigs[selectedPreviewIndex]?.material || material)
     : material
   const selectedColor = inputMode === 'file'
-    ? (fileConfigs[selectedPreviewIndex]?.color || settings.color)
-    : settings.color
+    ? (fileConfigs[selectedPreviewIndex]?.color || choices.color)
+    : choices.color
 
   const updateSelectedFile = (changes: Partial<FileConfig>) => {
     setFileConfigs((prev) => ({
@@ -264,6 +333,26 @@ const QuotePage = () => {
         ...changes
       }
     }))
+  }
+
+  const chooseMaterial = (next: Material) => {
+    setMaterial(next)
+    setChoices((prev) => ({ ...prev, color: matchColor(next, prev.color) }))
+  }
+
+  const filament = getColorSwatch(choices.color)
+
+  const orderName = {
+    file: files.length > 1 ? `${files.length} models` : files[0]?.name || 'model.stl',
+    manual: 'Manual Dimensions',
+    weight: `Print of ${grams} g`
+  }[inputMode]
+  const isFileSetting =
+    analyses.some(({ saved }) => saved?.some(({ infillPercentage, wallCount }) => infillPercentage !== undefined || wallCount !== undefined)) &&
+    choices.layerHeight === undefined && choices.infillPercentage === undefined && choices.wallCount === undefined
+  const onlyValue = (choice: PrintChoice): number | undefined => {
+    const values = valuesOf(choice)
+    return values.length === 1 ? values[0] : undefined
   }
 
   // What the customer is ordering, in words. Files can differ in material and
@@ -279,9 +368,16 @@ const QuotePage = () => {
     ...selectedMaterial,
     shortName: describeChoice((item) => item.material.shortName, selectedMaterial.shortName)
   }
+  const inWords = (choice: PrintChoice, unit?: string): string =>
+    describeChoice((item) => span(valuesOf(choice, item.analysis), unit), span(valuesOf(choice), unit))
   const orderSettings: PrintSettings = {
-    ...settings,
-    color: describeChoice((item) => item.color, selectedColor)
+    ...settingsFor(),
+    color: describeChoice((item) => item.color, selectedColor),
+    inWords: {
+      layerHeight: inWords('layerHeight', 'mm'),
+      infill: inWords('infillPercentage', '%'),
+      walls: inWords('wallCount')
+    }
   }
 
   // Returning from a payment provider: verify and show status at page level,
@@ -317,7 +413,7 @@ const QuotePage = () => {
           <h1 className="display-2">{currentStep === 'order' ? 'Checkout & Shipping' : 'Get Your Instant Quote'}</h1>
           {currentStep === 'upload' && (
             <p className="mt-3 lg:mt-4 text-lg lg:text-xl text-muted max-w-[60ch]">
-              Upload your 3D model or enter dimensions manually to receive an instant price estimate.
+              Upload your 3D model, or enter its size or its grams, to get an instant price.
             </p>
           )}
 
@@ -328,7 +424,7 @@ const QuotePage = () => {
               { key: 'configure', label: 'Configure' },
               { key: 'order', label: 'Order' }
             ].map((step) => {
-              const reachable = step.key === 'upload' || (step.key === 'configure' ? Boolean(activeAnalysis) : Boolean(quote))
+              const reachable = step.key === 'upload' || (step.key === 'configure' ? Boolean(activeAnalysis) : Boolean(quote) && !isMeasuring)
               return (
                 <button
                   key={step.key}
@@ -352,10 +448,15 @@ const QuotePage = () => {
         <div>
           <div className="lg:grid lg:grid-cols-2">
             <div className="px-4 sm:px-6 lg:px-10 pt-6 lg:pt-10 pb-8 lg:pb-14 space-y-6">
-              <div className="grid grid-cols-2 gap-2" role="group" aria-label="How to describe your model">
+              <div
+                className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-2 xl:grid-cols-3 gap-2 [&>:last-child]:col-span-2 sm:[&>:last-child]:col-span-1 lg:[&>:last-child]:col-span-2 xl:[&>:last-child]:col-span-1"
+                role="group"
+                aria-label="How to describe your model"
+              >
                 {[
                   { mode: 'file' as const, label: 'Upload File', icon: Upload },
-                  { mode: 'manual' as const, label: 'Enter Dimensions', icon: Ruler }
+                  { mode: 'manual' as const, label: 'Enter Dimensions', icon: Ruler },
+                  { mode: 'weight' as const, label: 'Enter Grams', icon: Scale }
                 ].map(({ mode, label, icon: Icon }) => (
                   <button
                     key={mode}
@@ -370,7 +471,9 @@ const QuotePage = () => {
                 ))}
               </div>
 
-              {inputMode === 'file' ? (
+              {inputMode === 'weight' ? (
+                <WeightEntry grams={grams} onGramsChange={setGrams} material={material} onMaterialChange={chooseMaterial} />
+              ) : inputMode === 'file' ? (
                 <FileUpload
                   files={files}
                   onFilesAnalyzed={handleFilesAnalyzed}
@@ -383,6 +486,20 @@ const QuotePage = () => {
               )}
             </div>
 
+            {inputMode === 'weight' ? (
+              <div className="hidden lg:block panel px-10 py-10 min-h-[clamp(520px,calc(100svh-300px),760px)]">
+                {quote ? (
+                  <>
+                    <p className="text-lg text-muted">
+                      {grams.toLocaleString('en-NG')} g in {material.shortName}
+                    </p>
+                    <p className="display-1 tabular-nums mt-3">{formatPrice(quote.totalCost)}</p>
+                  </>
+                ) : (
+                  <p className="text-lg text-muted">Your price will appear here</p>
+                )}
+              </div>
+            ) : (
             <div className={activeAnalysis ? '' : 'hidden lg:block'}>
               <div className="lg:sticky lg:top-0">
                 <div className="h-[340px] md:h-[500px] lg:h-[clamp(520px,calc(100svh-300px),760px)]">
@@ -397,12 +514,25 @@ const QuotePage = () => {
                 {fileTabs}
               </div>
             </div>
+            )}
           </div>
           {activeAnalysis && (
             <ActionBar>
-              <button onClick={goToConfigure} className="btn btn-main w-full lg:w-auto">
-                Continue to Configure
-              </button>
+              {inputMode === 'weight' && quote ? (
+                <>
+                  <p className="lg:hidden" role="status">
+                    <span className="block text-sm text-muted leading-tight">Total</span>
+                    <span className="block font-display text-4xl leading-none font-black tabular-nums">{formatPrice(quote.totalCost)}</span>
+                  </p>
+                  <button onClick={goToConfigure} className="btn btn-main">
+                    Continue
+                  </button>
+                </>
+              ) : (
+                <button onClick={goToConfigure} className="btn btn-main w-full lg:w-auto">
+                  Continue to Configure
+                </button>
+              )}
             </ActionBar>
           )}
         </div>
@@ -412,6 +542,17 @@ const QuotePage = () => {
         <div>
           <div className="lg:grid lg:grid-cols-2 items-start">
             {/* What you are printing. On a desktop it stays in view while the options on the right are changed. */}
+            {inputMode === 'weight' ? (
+              <div
+                className="hidden lg:block lg:sticky lg:top-0 px-10 py-10 min-h-[clamp(520px,calc(100svh-90px),900px)] transition-colors duration-300"
+                style={{ backgroundColor: filament.wall, color: filament.onWall }}
+              >
+                <p className="display-1 !normal-case !text-inherit tabular-nums">{grams.toLocaleString('en-NG')} g</p>
+                <p className="mt-4 text-lg">
+                  {material.shortName}, {choices.color}
+                </p>
+              </div>
+            ) : (
             <div className="lg:sticky lg:top-0">
               <div className="h-[300px] md:h-[440px] lg:h-[clamp(320px,calc(100svh-500px),560px)]">
                 <Suspense fallback={loadingPreview}>
@@ -420,6 +561,7 @@ const QuotePage = () => {
                     dimensions={viewerDimensions}
                     scale={inputMode === 'file' ? selectedFileScale : 1}
                     color={selectedColor}
+                    photoRef={photoRef}
                     className="h-full"
                   />
                 </Suspense>
@@ -465,6 +607,7 @@ const QuotePage = () => {
                 </dl>
               </div>
             </div>
+            )}
 
             <div className="px-4 sm:px-6 lg:px-10 pt-8 lg:pt-10 pb-10 lg:pb-16 space-y-10">
               {dimensionWarning && (
@@ -486,12 +629,15 @@ const QuotePage = () => {
                   <h2 className="display-3 min-w-0 break-words !normal-case">
                     {inputMode === 'file'
                       ? (files.length > 1 ? `${files.length} models uploaded` : files[0]?.name)
-                      : `${activeAnalysis.dimensions.x} × ${activeAnalysis.dimensions.y} × ${activeAnalysis.dimensions.z} mm`}
+                      : inputMode === 'weight'
+                        ? orderName
+                        : `${activeAnalysis.dimensions.x} × ${activeAnalysis.dimensions.y} × ${activeAnalysis.dimensions.z} mm`}
                   </h2>
                   <button onClick={resetToUpload} className="link shrink-0 !py-1">
                     Change
                   </button>
                 </div>
+                {inputMode !== 'weight' && (
                 <p className="mt-2 text-muted">
                   {inputMode === 'file'
                     ? `${(getFileExtension(files[selectedPreviewIndex]?.name || '') || 'model').toUpperCase()} file`
@@ -500,6 +646,7 @@ const QuotePage = () => {
                   {(selectedFileAnalysis?.plates?.length ?? 0) > 1 &&
                     `, ${selectedFileAnalysis?.plates?.filter((plate) => !plate.offPlate).length} plates`}
                 </p>
+                )}
               </div>
 
               <MaterialSelector
@@ -508,8 +655,7 @@ const QuotePage = () => {
                   if (inputMode === 'file') {
                     updateSelectedFile({ material: newMaterial, color: matchColor(newMaterial, selectedColor) })
                   } else {
-                    setMaterial(newMaterial)
-                    setSettings((prev) => ({ ...prev, color: matchColor(newMaterial, prev.color) }))
+                    chooseMaterial(newMaterial)
                   }
                 }}
               />
@@ -520,10 +666,16 @@ const QuotePage = () => {
                 selected={selectedColor}
                 onSelect={(color) => {
                   if (inputMode === 'file') updateSelectedFile({ color })
-                  else setSettings((prev) => ({ ...prev, color }))
+                  else setChoices((prev) => ({ ...prev, color }))
                 }}
               />
 
+              {inputMode === 'weight' ? (
+              <div className="flex items-center justify-between gap-4">
+                <h3 className="display-3">Quantity</h3>
+                <QuantityPicker quantity={choices.quantity} onChange={(quantity) => setChoices((prev) => ({ ...prev, quantity }))} />
+              </div>
+              ) : (
               <div>
                 <button
                   onClick={() => setShowAdvanced(!showAdvanced)}
@@ -533,25 +685,33 @@ const QuotePage = () => {
                   <span>
                     <span className="display-3 block">Print Settings</span>
                     <span className="block mt-1 text-muted">
-                      {settings.layerHeight}mm layer, {settings.infillPercentage}% infill
+                      {span(valuesOf('layerHeight'), 'mm')} layer, {span(valuesOf('infillPercentage'), '%')} infill, {span(valuesOf('wallCount'))} walls
+                      {isFileSetting && ` (from your ${files.length > 1 ? 'files' : 'file'})`}
                     </span>
                   </span>
                   <ChevronDown className={`w-7 h-7 shrink-0 transition-transform duration-200 ${showAdvanced ? 'rotate-180' : ''}`} />
                 </button>
                 {showAdvanced && (
                   <div className="mt-5">
-                    <PrintSettingsForm settings={settings} onSettingsChange={setSettings} />
+                    <PrintSettingsForm
+                      settings={{
+                        ...choices,
+                        layerHeight: onlyValue('layerHeight'),
+                        infillPercentage: onlyValue('infillPercentage'),
+                        wallCount: onlyValue('wallCount')
+                      }}
+                      onSettingsChange={(changes) => setChoices((prev) => ({ ...prev, ...changes }))}
+                    />
                   </div>
                 )}
               </div>
+              )}
 
               {quote && scaledAnalysis && (
                 <QuoteSummary
-                  fileName={
-                    inputMode === 'file'
-                      ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
-                      : 'Manual Dimensions'
-                  }
+                  isUpdating={isMeasuring}
+                  takePhoto={() => (files.length === 1 ? photoRef.current?.() ?? null : null)}
+                  fileName={orderName}
                   uploadedFiles={inputMode === 'file' ? files : []}
                   analysis={scaledAnalysis}
                   material={orderMaterial}
@@ -567,17 +727,21 @@ const QuotePage = () => {
               )}
             </div>
           </div>
-          {quote && (
-            <ActionBar>
-              <p className="lg:flex items-baseline gap-4">
+          <ActionBar>
+            {quote ? (
+              <p className="lg:flex items-baseline gap-4" aria-busy={isMeasuring}>
                 <span className="block text-sm lg:text-base text-muted leading-tight">Total</span>
-                <span className="block font-display text-4xl lg:text-5xl leading-none font-black tabular-nums">{formatPrice(quote.totalCost)}</span>
+                <span className={`block font-display text-4xl lg:text-5xl leading-none font-black tabular-nums transition-opacity ${isMeasuring ? 'opacity-40' : ''}`}>
+                  {formatPrice(quote.totalCost)}
+                </span>
               </p>
-              <button onClick={handleProceedToOrder} className="btn btn-main !px-5 min-[360px]:!px-7">
-                Proceed to Order
-              </button>
-            </ActionBar>
-          )}
+            ) : (
+              <p className="text-muted" role="status">Working out the price...</p>
+            )}
+            <button onClick={handleProceedToOrder} disabled={!quote || isMeasuring} className="btn btn-main !px-5 min-[360px]:!px-7">
+              Proceed to Order
+            </button>
+          </ActionBar>
         </div>
       )}
 
@@ -585,17 +749,15 @@ const QuotePage = () => {
         <div className="wrap lg:pt-14 pb-16 lg:pb-24">
           <Suspense fallback={<div className="py-12 text-center text-sm text-faint">Loading checkout...</div>}>
             <CheckoutForm
-              onQuantityChange={(quantity) => setSettings((prev) => ({ ...prev, quantity }))}
-              fileName={
-                inputMode === 'file'
-                  ? (files.length > 1 ? `${files.length} models` : (files[0]?.name || 'model.stl'))
-                  : 'Manual Dimensions Entry'
-              }
+              itemLabel={inputMode === 'file' ? undefined : 'Order'}
+              onQuantityChange={(quantity) => setChoices((prev) => ({ ...prev, quantity }))}
+              fileName={orderName}
               uploadedFiles={inputMode === 'file' ? files : []}
               analysis={scaledAnalysis}
               material={orderMaterial}
               settings={orderSettings}
               quote={quote}
+              workshopNote={inputMode === 'file' ? undefined : 'No file with this order. Ask the customer for the model before printing.'}
             />
           </Suspense>
         </div>

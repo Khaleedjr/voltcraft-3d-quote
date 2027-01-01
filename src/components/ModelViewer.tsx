@@ -1,11 +1,11 @@
-import { useEffect, useMemo, useRef, useState, type ElementRef } from 'react'
+import { useEffect, useMemo, useRef, useState, type ElementRef, type MutableRefObject } from 'react'
 import { Canvas, useThree } from '@react-three/fiber'
 import { Edges, Environment, Lightformer, OrbitControls } from '@react-three/drei'
 import * as THREE from 'three'
 import { Box, Loader2, Maximize2, RotateCcw, ZoomIn, ZoomOut } from 'lucide-react'
 import { ErrorBoundary } from './ErrorBoundary'
 import { useTheme } from '../contexts/ThemeContext'
-import { getColorSwatch } from '../data/materials'
+import { getColorSwatch, type ColorSwatch } from '../data/materials'
 import { parseModel, type ModelPlate, type ParsedModel } from '../utils/modelParser'
 import { BUILD_VOLUME, validateDimensions } from '../utils/quoteCalculator'
 
@@ -17,7 +17,11 @@ interface ModelViewerProps {
   /** Filament colour name, e.g. "Silk Yellow". */
   color?: string
   className?: string
+  /** Gets a function that takes a picture of the model on a clear background. */
+  photoRef?: MutableRefObject<TakePhoto | null>
 }
+
+export type TakePhoto = () => HTMLCanvasElement | null
 
 type OrbitControlsRef = ElementRef<typeof OrbitControls>
 
@@ -36,18 +40,15 @@ interface ViewTarget {
 const LABELS_HEIGHT = 84
 const BUTTONS_HEIGHT = 48
 
-const Filament = ({ color }: { color: string }) => {
-  const { hex, silk } = getColorSwatch(color)
-  return (
-    <meshStandardMaterial
-      color={hex}
-      flatShading
-      side={THREE.DoubleSide}
-      metalness={silk ? 0.25 : 0}
-      roughness={silk ? 0.32 : 0.6}
-    />
-  )
-}
+const Filament = ({ swatch: { hex, silk } }: { swatch: ColorSwatch }) => (
+  <meshStandardMaterial
+    color={hex}
+    flatShading
+    side={THREE.DoubleSide}
+    metalness={silk ? 0.25 : 0}
+    roughness={silk ? 0.32 : 0.6}
+  />
+)
 
 // Aim the camera whenever a different thing is shown. Resizing the print keeps
 // the camera still, so the customer sees the model grow and shrink.
@@ -89,6 +90,78 @@ const CameraRig = ({ target, viewKey }: { target: ViewTarget; viewKey: string })
   return null
 }
 
+const PHOTO_SIZE = 1000
+
+/** The part of a picture that is not empty. */
+const trim = (source: HTMLCanvasElement): HTMLCanvasElement | null => {
+  const copy = document.createElement('canvas')
+  copy.width = source.width
+  copy.height = source.height
+  const context = copy.getContext('2d', { willReadFrequently: true })
+  if (!context) return null
+  context.drawImage(source, 0, 0)
+  const { data } = context.getImageData(0, 0, copy.width, copy.height)
+  let [left, top, right, bottom] = [copy.width, copy.height, -1, -1]
+  for (let y = 0; y < copy.height; y += 1) {
+    for (let x = 0; x < copy.width; x += 1) {
+      if (data[(y * copy.width + x) * 4 + 3] < 8) continue
+      if (x < left) left = x
+      if (x > right) right = x
+      if (y < top) top = y
+      bottom = y
+    }
+  }
+  if (right < left) return null
+  const photo = document.createElement('canvas')
+  photo.width = right - left + 1
+  photo.height = bottom - top + 1
+  photo.getContext('2d')?.drawImage(copy, -left, -top)
+  return photo
+}
+
+const Photographer = ({ photoRef }: { photoRef: MutableRefObject<TakePhoto | null> }) => {
+  const gl = useThree((state) => state.gl)
+  const scene = useThree((state) => state.scene)
+  const camera = useThree((state) => state.camera)
+
+  useEffect(() => {
+    photoRef.current = () => {
+      const beds: THREE.Object3D[] = []
+      scene.traverse((object) => object.name === 'bed' && beds.push(object))
+      // One model stands on its own. Several plates are easier to understand with their beds.
+      const hidden = beds.length === 1 ? beds : []
+      hidden.forEach((bed) => (bed.visible = false))
+      const box = new THREE.Box3()
+      scene.traverseVisible((object) => object instanceof THREE.Mesh && box.expandByObject(object))
+      const { center, radius } = box.getBoundingSphere(new THREE.Sphere())
+      const distance = radius / Math.sin(THREE.MathUtils.degToRad(15))
+      const corner = new THREE.PerspectiveCamera(30, 1, distance / 100, distance * 4)
+      corner.position.set(0.55, 0.62, 0.9).normalize().multiplyScalar(distance).add(center)
+      corner.lookAt(center)
+
+      const size = gl.getSize(new THREE.Vector2())
+      const ratio = gl.getPixelRatio()
+      try {
+        gl.setPixelRatio(1)
+        gl.setSize(PHOTO_SIZE, PHOTO_SIZE, false)
+        gl.render(scene, corner)
+        return trim(gl.domElement)
+      } finally {
+        // Back to what the customer was looking at, before the screen is drawn again.
+        hidden.forEach((bed) => (bed.visible = true))
+        gl.setPixelRatio(ratio)
+        gl.setSize(size.x, size.y, false)
+        gl.render(scene, camera)
+      }
+    }
+    return () => {
+      photoRef.current = null
+    }
+  }, [gl, scene, camera, photoRef])
+
+  return null
+}
+
 const usePlateNumber = (text: string | null, color: string): THREE.Texture | null => {
   const texture = useMemo(() => {
     if (text === null) return null
@@ -116,7 +189,7 @@ const BuildPlate = ({ number, tooBig }: { number: string | null; tooBig: boolean
   const label = usePlateNumber(number, isDark ? '#8f8778' : '#8a7f6a')
 
   return (
-    <group>
+    <group name="bed">
       <mesh position={[0, -1.5, 0]} receiveShadow>
         <boxGeometry args={[BUILD_VOLUME.x, 2, BUILD_VOLUME.y]} />
         <meshStandardMaterial color={isDark ? '#1f1a14' : '#f4f2ee'} roughness={0.95} />
@@ -140,12 +213,12 @@ interface PlateContentsProps {
   plate: ModelPlate
   geometries: THREE.BufferGeometry[]
   scale: number
-  color: string
+  swatch: ColorSwatch
   castShadow: boolean
 }
 
 // Model files have Z pointing up, three.js has Y pointing up.
-const PlateContents = ({ plate, geometries, scale, color, castShadow }: PlateContentsProps) => {
+const PlateContents = ({ plate, geometries, scale, swatch, castShadow }: PlateContentsProps) => {
   const matrices = useMemo(() => plate.parts.map((part) => toMatrix(part.transform)), [plate])
   return (
     <group rotation={[-Math.PI / 2, 0, 0]} scale={scale}>
@@ -159,7 +232,7 @@ const PlateContents = ({ plate, geometries, scale, color, castShadow }: PlateCon
             castShadow={castShadow}
             receiveShadow={castShadow}
           >
-            <Filament color={color} />
+            <Filament swatch={swatch} />
           </mesh>
         ))}
       </group>
@@ -172,11 +245,11 @@ interface ProjectProps {
   /** Index of the plate to show, or null for all of them side by side. */
   selectedPlate: number | null
   scale: number
-  color: string
+  swatch: ColorSwatch
   viewKey: string
 }
 
-const Project = ({ model, selectedPlate, scale, color, viewKey }: ProjectProps) => {
+const Project = ({ model, selectedPlate, scale, swatch, viewKey }: ProjectProps) => {
   const geometries = useMemo(
     () =>
       model.meshes.map((mesh) => {
@@ -232,7 +305,7 @@ const Project = ({ model, selectedPlate, scale, color, viewKey }: ProjectProps) 
             plate={plate}
             geometries={geometries}
             scale={scale}
-            color={color}
+            swatch={swatch}
             castShadow={!showAll && model.analysis.triangleCount < HEAVY_TRIANGLE_COUNT}
           />
         </group>
@@ -243,14 +316,14 @@ const Project = ({ model, selectedPlate, scale, color, viewKey }: ProjectProps) 
 }
 
 /** Stand-in for a model when only its size was typed in. */
-const DimensionBox = ({ dimensions, color }: { dimensions: { x: number; y: number; z: number }; color: string }) => {
+const DimensionBox = ({ dimensions, swatch }: { dimensions: { x: number; y: number; z: number }; swatch: ColorSwatch }) => {
   const { x, y, z } = dimensions
   return (
     <>
       <BuildPlate number={null} tooBig={!validateDimensions(dimensions)} />
       <mesh position={[0, z / 2, 0]} castShadow receiveShadow>
         <boxGeometry args={[x, z, y]} />
-        <Filament color={color} />
+        <Filament swatch={swatch} />
         <Edges color="#915a08" />
       </mesh>
       <CameraRig
@@ -269,7 +342,8 @@ const formatSize = (plate: ModelPlate, scale: number): string =>
 const prefersReducedMotion = (): boolean =>
   typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches
 
-const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', className }: ModelViewerProps) => {
+const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', className, photoRef }: ModelViewerProps) => {
+  const swatch = getColorSwatch(color)
   const controlsRef = useRef<OrbitControlsRef>(null)
   const [autoRotate, setAutoRotate] = useState(() => !prefersReducedMotion())
   const [selectedPlate, setSelectedPlate] = useState<number | null>(null)
@@ -348,17 +422,18 @@ const ModelViewer = ({ file, dimensions, scale = 1, color = 'Silk Yellow', class
               model={model}
               selectedPlate={selectedPlate}
               scale={scale}
-              color={color}
+              swatch={swatch}
               viewKey={`${file?.name}-${file?.lastModified}-${file?.size}-${selectedPlate}`}
             />
           )}
-          {showDimensionBox && <DimensionBox dimensions={dimensions} color={color} />}
+          {showDimensionBox && <DimensionBox dimensions={dimensions} swatch={swatch} />}
           {!model && !showDimensionBox && (
             <>
               <BuildPlate number={null} tooBig={false} />
               <CameraRig target={EMPTY_VIEW} viewKey="empty" />
             </>
           )}
+          {model && photoRef && <Photographer photoRef={photoRef} />}
 
           <OrbitControls ref={controlsRef} makeDefault autoRotate={autoRotate} autoRotateSpeed={1.2} />
         </Canvas>

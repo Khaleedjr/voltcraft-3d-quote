@@ -210,6 +210,31 @@
   }
 }
 
+/* A page that holds something to print on its own shows only that on paper. */
+.print-only {
+  display: none;
+}
+
+@media print {
+  @page {
+    margin: 0;
+  }
+
+  body:has(> .print-only) > :not(.print-only) {
+    display: none !important;
+  }
+
+  .print-only {
+    display: block;
+    width: 100%;
+    max-height: 100vh;
+    object-fit: contain;
+    object-position: top;
+    print-color-adjust: exact;
+    -webkit-print-color-adjust: exact;
+  }
+}
+
 ::selection {
   background-color: rgb(255 189 89 / 0.5);
 }

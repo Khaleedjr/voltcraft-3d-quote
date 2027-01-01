@@ -400,6 +400,21 @@ const renderOmittedFilesHtml = (omitted, instruction) => {
 const ASK_CUSTOMER_FOR_FILES = 'Please get these files from the customer before printing.'
 const SEND_US_YOUR_FILES = 'Please reply with a download link (Google Drive, WeTransfer or similar) so we can print them.'
 
+// How to print it. Somebody who typed only the grams has not told us that, or how big it is.
+const renderPrintRows = (settings, analysis) =>
+  (analysis?.givenWeight
+    ? [['Weight of one, typed by the customer', `${analysis.givenWeight}g`]]
+    : [
+        ['Layer Height', settings.inWords?.layerHeight ?? `${settings.layerHeight}mm`],
+        ['Infill', settings.inWords?.infill ?? `${settings.infillPercentage}%`],
+        ...(settings.wallCount ? [['Walls', settings.inWords?.walls ?? settings.wallCount]] : []),
+        ['Dimensions', `${analysis?.dimensions?.x || '-'} x ${analysis?.dimensions?.y || '-'} x ${analysis?.dimensions?.z || '-'} mm`],
+        ['Volume', `${analysis?.volume || '-'} cm^3`]
+      ]
+  )
+    .map(([label, value]) => `<tr><td style="padding: 6px 0;"><strong>${label}:</strong></td><td>${escapeHtml(value)}</td></tr>`)
+    .join('')
+
 const renderEstimateHtml = ({
   customerName,
   fileName,
@@ -424,11 +439,8 @@ const renderEstimateHtml = ({
         <tbody>
           <tr><td style="padding: 6px 0;"><strong>Material:</strong></td><td>${materialName}</td></tr>
           <tr><td style="padding: 6px 0;"><strong>Color:</strong></td><td>${settings.color}</td></tr>
-          <tr><td style="padding: 6px 0;"><strong>Layer Height:</strong></td><td>${settings.layerHeight}mm</td></tr>
-          <tr><td style="padding: 6px 0;"><strong>Infill:</strong></td><td>${settings.infillPercentage}%</td></tr>
           <tr><td style="padding: 6px 0;"><strong>Quantity:</strong></td><td>${settings.quantity}</td></tr>
-          <tr><td style="padding: 6px 0;"><strong>Dimensions:</strong></td><td>${analysis?.dimensions?.x || '-'} x ${analysis?.dimensions?.y || '-'} x ${analysis?.dimensions?.z || '-'} mm</td></tr>
-          <tr><td style="padding: 6px 0;"><strong>Volume:</strong></td><td>${analysis?.volume || '-'} cm^3</td></tr>
+          ${renderPrintRows(settings, analysis)}
           <tr><td style="padding: 6px 0;"><strong>Weight:</strong></td><td>${quote.weight}g</td></tr>
           <tr><td style="padding: 6px 0;"><strong>Estimated Time:</strong></td><td>${formatPrintTime(quote.printTime)}</td></tr>
           <tr><td style="padding: 6px 0;"><strong>Print Subtotal:</strong></td><td><strong>${formatPrice(quote.totalCost)}</strong></td></tr>

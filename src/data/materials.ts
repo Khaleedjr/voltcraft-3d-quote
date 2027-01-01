@@ -49,7 +49,9 @@ export const getDefaultMaterial = (): Material => {
   return materials[0]
 }
 
-interface ColorSwatch {
+export const gramPrice = ({ pricePerGram }: Material): string => `₦${pricePerGram.toLocaleString('en-NG')}`
+
+export interface ColorSwatch {
   /** The filament itself, for swatches and the 3D preview. */
   hex: string
   silk?: boolean

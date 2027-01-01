@@ -96,13 +96,8 @@ const FileUpload = ({ files, onFilesAnalyzed, onClear, isAnalyzing, setIsAnalyzi
 
   const { getRootProps, getInputProps, isDragActive } = useDropzone({
     onDrop,
-    // Limits are checked in onDrop so that every rejected file gets a reason.
-    accept: {
-      'model/stl': ['.stl'],
-      'model/obj': ['.obj'],
-      'model/3mf': ['.3mf'],
-      'application/octet-stream': ['.stl', '.obj', '.3mf']
-    },
+    // No `accept` here: phones don't know .3mf, so their file picker can grey those files out as soon
+    // as there is a list. Types and limits are checked in onDrop, so every rejected file gets a reason.
     disabled: isAnalyzing
   })
 

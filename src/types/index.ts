@@ -27,6 +27,7 @@ export interface PrintSettings {
   quantity: number
   color: string
   wallCount?: number // perimeter walls; 2 = standard, 3 = strong. Defaults to 2.
+  inWords?: { layerHeight: string; infill: string; walls: string } // the same for people, file by file where it differs
 }
 
 export interface QuoteResult {
@@ -49,6 +50,15 @@ export interface PlateSummary {
   dimensions: { x: number; y: number; z: number } // mm
 }
 
+// The print settings saved in a 3MF, for the whole project or for one object in it
+export interface ProjectSettings {
+  layerHeight?: number // mm
+  infillPercentage?: number
+  wallCount?: number
+  shells?: { top: number; bottom: number } // solid layers above and below the infill
+  supports?: boolean
+}
+
 export interface FileAnalysis {
   volume: number // cm�
   surfaceArea?: number // cm² — drives the wall/shell part of the weight estimate
@@ -62,6 +72,8 @@ export interface FileAnalysis {
   triangleCount: number
   partCount?: number
   plates?: PlateSummary[] // build plates in the file, in print order
+  givenWeight?: number // grams for one copy, when the customer typed the weight
+  saved?: ProjectSettings[] // the settings its objects were saved with, each different set once
   format?: 'stl' | 'obj' | '3mf'
   isValid: boolean
   errors: string[]

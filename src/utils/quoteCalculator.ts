@@ -1,4 +1,6 @@
 import { Material, PrintSettings, QuoteResult, FileAnalysis } from '../types'
+import { STANDARD_PRINT } from '../data/standardPrint'
+import type { PlatePlan } from './modelGeometry'
 
 // Bambu Lab A1 build volume (256 x 256 x 256 mm)
 export const BUILD_VOLUME = {
@@ -11,24 +13,86 @@ export const BUILD_VOLUME = {
 const BASE_LABOR_COST = 500
 const LABOR_PER_HOUR = 300
 
+// ---------------------------------------------------------------------------
+// From a sliced model. The numbers are fitted to about 270 slices of 102 models
+// made by Bambu Studio for the A1 (0.4 mm nozzle, its standard profiles).
+// ---------------------------------------------------------------------------
+
+const INFILL_LINES = 0.96 // infill lines are rounded, so 20% infill fills a little under 20%
+const INFILL_EDGE = 0.32
+const START_LINE_MM3 = 53 // the line the printer draws beside every print
+
+// Slicers push out a little less plastic than the lines need: 2% less for PLA, 5% for the others.
+const flowRatio = (material: Material): number => (/pla/i.test(material.shortName) ? 0.98 : 0.95)
+
+const WALL_FLOW = 10.3 // mm³/s for walls and solid skin, at a 0.2 mm layer
+const INFILL_FLOW = 8.4
+const SUPPORT_FLOW = 2.9
+const FLOW_BY_LAYER_HEIGHT = 0.52
+const START_SECONDS = 95
+const SECONDS_PER_LAYER = 4.05
+const SECONDS_BY_LAYER_SIZE = 0.089 // for the square root of its solid part in mm³
+const SECONDS_PER_TURN = 0.012 // per radian
+const SECONDS_PER_ISLAND = 1.1
+
+const printsSupport = (plan: PlatePlan, analysis: FileAnalysis, settings: PrintSettings): boolean =>
+  settings.supportEnabled || (plan.supports ?? Boolean(analysis.needsSupport))
+
+const infillOf = (plan: PlatePlan, settings: PrintSettings): number => plan.infillPercentage ?? settings.infillPercentage
+
+const infillShare = (percentage: number): number => (percentage >= 100 ? 1 : (percentage / 100) * INFILL_LINES)
+
+/** Plastic for one unit, in cm³. */
+const plasticOfPlans = (plans: PlatePlan[], analysis: FileAnalysis, material: Material, settings: PrintSettings) => {
+  const toCm3 = flowRatio(material) / 1000
+  let model = 0
+  let support = 0
+  for (const plan of plans) {
+    const infill = infillOf(plan, settings)
+    model += plan.solid + plan.sparse * infillShare(infill)
+    if (infill > 0 && infill < 100) model += plan.infillEdge * INFILL_EDGE
+    if (!plan.sharesPlate) model += START_LINE_MM3
+    if (printsSupport(plan, analysis, settings)) support += plan.support
+  }
+  return { model: model * toCm3, support: support * toCm3, total: (model + support) * toCm3 }
+}
+
+/** Print time for one unit, in seconds. */
+const secondsOfPlans = (plans: PlatePlan[], analysis: FileAnalysis, material: Material, settings: PrintSettings): number => {
+  let seconds = 0
+  for (const plan of plans) {
+    const { layerHeight, layerSolid, layerSparse, support, turns, islands } = plan
+    const speed = (material.printSpeed / 100) * (layerHeight / 0.2) ** FLOW_BY_LAYER_HEIGHT
+    const infill = infillShare(infillOf(plan, settings)) / INFILL_FLOW
+    let flowing = printsSupport(plan, analysis, settings) ? support / SUPPORT_FLOW : 0
+    for (let layer = 0; layer < layerSolid.length; layer += 1) {
+      flowing += layerSolid[layer] / WALL_FLOW + layerSparse[layer] * infill
+      seconds += Math.sqrt(Math.max(0, layerSolid[layer])) * SECONDS_BY_LAYER_SIZE
+    }
+    seconds += flowing / speed + turns * SECONDS_PER_TURN + islands * SECONDS_PER_ISLAND
+    if (!plan.sharesPlate) seconds += START_SECONDS + layerSolid.length * SECONDS_PER_LAYER
+  }
+  return seconds
+}
+
+// ---------------------------------------------------------------------------
+// From the volume and the surface alone, for a model that could not be sliced.
+// ---------------------------------------------------------------------------
+
 // Printed shell thickness = perimeter walls + an allowance for the solid top
 // and bottom skins. At a 0.4 mm nozzle each wall lays down ~0.42 mm, so the
 // standard 2-wall profile gives 0.9 mm. Calibrated against Bambu Studio: a
 // 2-wall slice came in at 285.54 g against 283.1 g estimated.
 const WALL_LINE_WIDTH_MM = 0.42
 const SKIN_ALLOWANCE_MM = 0.06
-export const DEFAULT_WALL_COUNT = 2
 
 const getShellThickness = (settings: PrintSettings): number =>
-  (settings.wallCount || DEFAULT_WALL_COUNT) * WALL_LINE_WIDTH_MM + SKIN_ALLOWANCE_MM
+  (settings.wallCount || STANDARD_PRINT.wallCount) * WALL_LINE_WIDTH_MM + SKIN_ALLOWANCE_MM
 
 // Average volumetric throughput in mm³/s, i.e. how fast material actually goes
-// down once travel, retraction and perimeter slowdowns are averaged in.
-// Calibrated against two Bambu Studio slices of the same model (Bambu Lab A1,
-// PLA): 5.29 mm³/s at a 0.12 mm layer and 5.23 mm³/s at 0.20 mm. Throughput
-// barely moves with layer height because the stock profiles raise print speed
-// as layers get thinner, so this is deliberately not scaled by layer height.
-const BASE_FLOW_MM3_PER_SEC = 5.25
+// down once travel, retraction and perimeter slowdowns are averaged in: the
+// middle of the 102 test models at a 0.2 mm layer.
+const BASE_FLOW_MM3_PER_SEC = 4.6
 
 // Support structures print sparse, so they use far less material than the
 // volume they occupy.
@@ -104,31 +168,26 @@ export const calculatePrintTime = (
   return Math.ceil(minutes * settings.quantity)
 }
 
-// Calculate printed weight (model + support) in grams, using the material's
-// own density instead of assuming PLA for everything.
-export const calculateWeight = (
-  analysis: FileAnalysis,
-  material: Material,
-  settings: PrintSettings
-): number => {
-  const density = material.density || 1.24
-  const { total } = calculateMaterialVolume(analysis, settings)
-
-  return total * density * settings.quantity
-}
-
-// Generate full quote
+// Generate full quote. `plans` is what the slicer found; without it the weight is a rougher estimate.
 export const calculateQuote = (
   analysis: FileAnalysis,
   material: Material,
-  settings: PrintSettings
+  settings: PrintSettings,
+  plans: PlatePlan[] | null
 ): QuoteResult => {
   const density = material.density || 1.24
-  const { model, support, total } = calculateMaterialVolume(analysis, settings)
+  const given = (analysis.givenWeight ?? 0) / density
+  const { model, support, total } = given
+    ? { model: given, support: 0, total: given }
+    : plans
+      ? plasticOfPlans(plans, analysis, material, settings)
+      : calculateMaterialVolume(analysis, settings)
 
   const weight = total * density * settings.quantity
   const supportWeight = support * density * settings.quantity
-  const printTime = calculatePrintTime(total, material, settings)
+  const printTime = plans
+    ? Math.ceil((secondsOfPlans(plans, analysis, material, settings) * settings.quantity) / 60)
+    : calculatePrintTime(total, material, settings)
 
   const materialCost = weight * material.pricePerGram
   const laborCost = BASE_LABOR_COST + (printTime / 60) * LABOR_PER_HOUR

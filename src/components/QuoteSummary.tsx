@@ -2,14 +2,20 @@ import { useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { FileAnalysis, Material, PrintSettings, QuoteResult } from '../types'
 import { summarizeChoice } from '../data/materials'
+import { STANDARD_PRINT } from '../data/standardPrint'
 import { formatPrice, formatPrintTime } from '../utils/quoteCalculator'
 import { whatsappLink } from '../utils/contact'
 import { buildApiUrl, fetchWithTimeout, getApiErrorMessage, getUploadTimeout, isAbortTimeoutError, parseApiResponse } from '../utils/api'
 import { Clock, Scale, Ruler, Layers, MessageCircle, Mail } from 'lucide-react'
+import SaveQuote from './SaveQuote'
 
 interface QuoteSummaryProps {
   /** The button that moves on to the order. */
   action?: ReactNode
+  /** A setting was changed and the new price is not there yet. */
+  isUpdating?: boolean
+  /** A picture of the model for the saved quote. */
+  takePhoto?: () => HTMLCanvasElement | null
   fileName: string
   uploadedFiles?: File[]
   analysis: FileAnalysis
@@ -24,10 +30,52 @@ interface QuoteSummaryProps {
   }>
 }
 
-const QuoteSummary = ({ action, fileName, uploadedFiles = [], analysis, material, settings, quote, fileBreakdown = [] }: QuoteSummaryProps) => {
+const QuoteSummary = ({ action, isUpdating = false, takePhoto, fileName, uploadedFiles = [], analysis, material, settings, quote, fileBreakdown = [] }: QuoteSummaryProps) => {
   const plateCount = analysis.plates?.filter((plate) => !plate.offPlate).length ?? 0
   const dimensionsLabel =
     fileBreakdown.length > 1 ? 'Largest dimensions' : (analysis.plates?.length ?? 0) > 1 ? 'Largest plate' : 'Dimensions'
+
+  const copies = settings.quantity > 1 ? `for ${settings.quantity} copies` : 'per unit'
+  const { layerHeight, infill, walls } = settings.inWords ?? {
+    layerHeight: `${settings.layerHeight}mm`,
+    infill: `${settings.infillPercentage}%`,
+    walls: String(settings.wallCount ?? STANDARD_PRINT.wallCount)
+  }
+  const filesNote = (item: (typeof fileBreakdown)[number]) =>
+    [item.materialShortName, `${item.quote.weight}g`, formatPrintTime(item.quote.printTime)].filter(Boolean).join(', ')
+
+  // Somebody who typed only the grams has not told us how to print it or how big it is.
+  const isByWeight = Boolean(analysis.givenWeight)
+  const details = [
+    { label: 'Material', value: summarizeChoice(material.shortName) },
+    { label: 'Colour', value: summarizeChoice(settings.color) },
+    { label: 'Quantity', value: String(settings.quantity) },
+    ...(isByWeight
+      ? []
+      : [
+          { label: 'Layer height', value: summarizeChoice(layerHeight) },
+          { label: 'Infill', value: summarizeChoice(infill) },
+          { label: 'Walls', value: summarizeChoice(walls) },
+          ...(plateCount > 1 ? [{ label: 'Build plates', value: String(plateCount) }] : []),
+          {
+            label: fileBreakdown.length > 1 || plateCount > 1 ? 'Largest (mm)' : 'Size (mm)',
+            value: [analysis.dimensions.x, analysis.dimensions.y, analysis.dimensions.z].map((side) => Math.round(side * 10) / 10).join(' × ')
+          }
+        ]),
+    { label: 'Weight', value: `${quote.weight}g` },
+    { label: 'Print time', value: formatPrintTime(quote.printTime) }
+  ]
+
+  const getSheet = () => ({
+    item: fileName.replace(/\.(stl|obj|3mf)$/i, ''),
+    total: formatPrice(quote.totalCost),
+    totalNote: 'Includes material and printing service',
+    rows: details,
+    files: fileBreakdown.length > 1
+      ? fileBreakdown.map((item) => ({ name: item.fileName, note: filesNote(item), price: formatPrice(item.quote.totalCost) }))
+      : [],
+    picture: takePhoto?.() ?? null
+  })
 
   const [estimateEmail, setEstimateEmail] = useState('')
   const [isSendingEstimate, setIsSendingEstimate] = useState(false)
@@ -40,15 +88,8 @@ Hello Voltcraft,
 
 I would like to proceed with this 3D print quote:
 
-File: ${fileName}
-Material: ${material.shortName}
-Colour: ${settings.color}
-Layer Height: ${settings.layerHeight}mm
-Infill: ${settings.infillPercentage}%
-Quantity: ${settings.quantity}
-${plateCount > 1 ? `Build plates: ${plateCount}\n` : ''}${dimensionsLabel}: ${analysis.dimensions.x} x ${analysis.dimensions.y} x ${analysis.dimensions.z} mm
-Estimated Weight: ${quote.weight}g
-Estimated Print Time: ${formatPrintTime(quote.printTime)}
+${isByWeight ? 'Order' : 'File'}: ${fileName}
+${details.map(({ label, value }) => `${label}: ${value}`).join('\n')}
 Estimated Total: ${formatPrice(quote.totalCost)}
 
 Please confirm next steps. Thank you.
@@ -173,12 +214,12 @@ Please confirm next steps. Thank you.
               key={quote.totalCost}
               initial={{ opacity: 0.4 }}
               animate={{ opacity: 1 }}
-              className="font-display text-7xl leading-none font-black tabular-nums"
+              className={`font-display text-7xl leading-none font-black tabular-nums ${isUpdating ? '!opacity-40' : ''}`}
             >
               {formatPrice(quote.totalCost)}
             </motion.div>
             <p className="text-muted text-sm mt-2">
-              {settings.quantity > 1 ? `for ${settings.quantity} copies` : 'per unit'}, includes material and printing service
+              {copies}, includes material and printing service
             </p>
           </div>
 
@@ -254,6 +295,8 @@ Please confirm next steps. Thank you.
           ) : null}
         </motion.div>
         
+        {!isByWeight && (
+        <>
         <motion.div
           initial={{ opacity: 0, y: 10 }}
           animate={{ opacity: 1, y: 0 }}
@@ -283,6 +326,8 @@ Please confirm next steps. Thank you.
             {analysis.triangleCount.toLocaleString()}
           </div>
         </motion.div>
+        </>
+        )}
       </div>
       
       {/* Model Info */}
@@ -293,7 +338,7 @@ Please confirm next steps. Thank you.
         
         <div className="grid grid-cols-2 gap-4 text-sm">
           <div>
-            <span className="text-faint">File</span>
+            <span className="text-faint">{isByWeight ? 'Order' : 'File'}</span>
             <p className="text-ink font-medium truncate">{fileName}</p>
           </div>
           <div>
@@ -310,16 +355,21 @@ Please confirm next steps. Thank you.
               <p className="text-ink font-medium">{plateCount}</p>
             </div>
           )}
+          {!isByWeight && (
+          <>
           <div>
             <span className="text-faint">Layer Height</span>
-            <p className="text-ink font-medium">{settings.layerHeight}mm</p>
+            <p className="text-ink font-medium">{summarizeChoice(layerHeight)}</p>
           </div>
           <div>
             <span className="text-faint">Infill</span>
-            <p className="text-ink font-medium">{settings.infillPercentage}%</p>
+            <p className="text-ink font-medium">{summarizeChoice(infill)}</p>
           </div>
+          </>
+          )}
         </div>
         
+        {!isByWeight && (
         <div className="mt-4 space-y-1">
           <div>
             <span className="text-faint text-sm">{dimensionsLabel}: </span>
@@ -330,10 +380,11 @@ Please confirm next steps. Thank you.
           <div>
             <span className="text-faint text-sm">Walls: </span>
             <span className="text-ink text-sm font-medium">
-              {(settings.wallCount || 2) >= 3 ? 'Strong (3)' : 'Standard (2)'}
+              {walls === '2' ? 'Standard (2)' : walls === '3' ? 'Strong (3)' : summarizeChoice(walls)}
             </span>
           </div>
         </div>
+        )}
       </div>
       
       {/* Disclaimer */}
@@ -342,9 +393,12 @@ Please confirm next steps. Thank you.
         post-processing requirements. Quote valid for 7 days.
       </p>
 
+      <SaveQuote getSheet={getSheet} disabled={isUpdating} />
+
       <button
         type="button"
         onClick={handleWhatsAppQuote}
+        disabled={isUpdating}
         className="btn btn-soft w-full"
       >
         <MessageCircle className="w-5 h-5" />
@@ -368,7 +422,7 @@ Please confirm next steps. Thank you.
           <button
             type="button"
             onClick={handleEstimateEmail}
-            disabled={isSendingEstimate}
+            disabled={isSendingEstimate || isUpdating}
             className="btn shrink-0 !px-4 bg-raised text-ink hover:bg-line"
           >
             <Mail className="w-4 h-4 shrink-0" />
